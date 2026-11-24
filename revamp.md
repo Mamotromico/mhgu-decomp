@@ -51,6 +51,119 @@ The first pass optimized for agent cost per byte-match. That produced:
 4. **Contribution framework early** — licensing, docs, and workflow designed for
    outside contributors from the start, not retrofitted.
 
+## Scope: game code only (decided 2026-11-24)
+
+**We byte-match and decompile strictly game code.** NintendoSDK/library code embedded
+in the statically-linked binary is out of scope for decompilation — it gets
+classified, excluded from the progress denominator, and satisfied later from outside
+sources.
+
+The binary's library inventory (from version-tag strings in `.rodata`):
+
+| Component | Version | Evidence | Endgame source |
+| --- | --- | --- | --- |
+| NintendoSDK-NEX | 4.4.0 AGQ (2018-01-17) | `SDK MW+Nintendo+NEX-4_4_0-AGQ`, `ead-p2p` build path | open-ead/NintendoSDK-NEX |
+| pia (P2P networking) | 5.2.15 | `SDK MW+Nintendo+Pia{Common,Inet,Local,Transport}-5_2_15` | none known yet |
+| libcurl (SDK port) | SDK 4.4.2 | `SDK MW+Nintendo+NintendoSDK_libcurl-4_4_2-Release` | upstream curl, version-identified |
+| libc++ / libc | clang-4.0.1-era / SDK | (unlabeled, statically linked) | upstream libc++ (OSS); SDK libc via community |
+
+**The `nn::` service APIs are not in `main.nso` at all** (found 2026-11-24 via the
+import table): the 515 unique imports (343 `nn::` — fs, hid, audio, account, socket,
+nifm, ldn, friends, web, swkbd, bcat, pctl, ec, aoc, oe, vi, time, codec, crypto,
+os, …; plus `movie::` (multimedia), `nv::` (NVN), `__aeabi_*` and parts of
+libc/libc++) are resolved from **subsdk NSOs** in the Program NCA at load time. The
+674 veneer stubs are exactly this boundary. Consequences: (1) MHGU's subsdk NSOs
+(their implementations) are out of scope by construction — we'd have to extract and
+target separate binaries to even see that code; (2) the in-`main` SDK surface is
+only NEX + pia + curl + statically-linked libc/libc++ support code; (3) the veneer
+stubs double as a *named* API boundary — the import table gives real `nn::` names
+for free.
+
+- **"Game code"** = Capcom's code: MHGU game logic + their framework. This is also
+  the code shared with MHXX/3DS and other Capcom titles — the part with community
+  value (the letter's point 2).
+- **Correction to "fill in later with similar libraries":** a *similar* library can
+  never byte-match (botw-lib-musl proved that: wrong bytes by construction). The
+  fill-in order is: (1) **upstream source** for open components (curl, libc++) —
+  version-identify, compile with the pin, byte-verify, no decompilation;
+  (2) **community matching decomps** for Nintendo code (NEX, nn::); (3) only if a
+  full-binary link ever becomes a goal and nobody has matched them, decompile the
+  remainder ourselves — or link objects extracted from the contributor's own
+  baserom at build time (never committed, same rule as `baserom/`).
+- **Consequences:** the ledger needs a classification axis (game / sdk / oss /
+  unknown) — feeds the progress denominator (game code only) and the model-loop
+  queue; static-link boundary work becomes part of Phase 0 (SDK path strings,
+  version tags, assert strings, and imported symbol names are the classifiers).
+  The near-term "done" is per-function byte match on game code, not a full-binary
+  link.
+- **Confirmed absent** (0 hits in imports and `.rodata`): sead, agl, eui, xlink2,
+  EventFlow — Nintendo EAD first-party libraries; and `nn::atk`/`font`/`g3d`/
+  `ui2d`/`vfx` (the NintendoWare modules nnware covers). Capcom's engine replaces
+  them all.
+
+## Phase 0 — symbol & data-model groundwork (before any decomp)
+
+**Goal:** start decompiling with real names, types, and module structure already in
+place — never write a function against an anonymous offset.
+
+### Donor inventory (everything under git-ignored `baserom/`)
+
+| Build | File → extraction | `.text` size | Symbols | Role |
+| --- | --- | --- | --- | --- |
+| **MHXX 1.0 JP** (2017-08) | `work/main` → `work/nso_mhxx/` | 0x13a34a0 | **14,635 reflection strings** | **Name donor** — the only reflection-rich Switch build in the family |
+| **MHXX final update JP** | `main.jp.nso` → `work/nso_mhxx_final/` | 0x13e6618 (~54 KB from MHGU) | 586 (stripped) | **Byte donor** — same SDK build as MHGU (4.4.1 v67371264) |
+| **MHGU v0 + update** (target) | `main.v0.nso` / `main.nso` → `work/nso_base/` + `work/nso_update/` | 0x13f1dec | 586 / 587 (stripped) | Target |
+| **MHX 3DS JP** | `work/3ds-mhx-debug/` (ExeFS + RomFS) | ARMv6 — n/a | **3,915 CRO symbols** + ~4,011 typeinfo names | **Semantic dictionary** |
+
+Key facts behind the roles:
+
+- **The DTI-name strip tracks build era, not region.** Everything built after ~2017
+  (MHGU from day one, late JP updates) shipped stripped; 1.0 JP is the sole survivor.
+- 1.0's strings come from MT Framework `DTI` statics + `nn::pia`/`nvn` RTTI. The
+  namespaces are the game's module map: `nn::` 1356, `nEnemy::` 246, `nvn::` 172,
+  `sSound::` 155, `sCollision::` 127, `sEffect::` 69 … with a consistent
+  `n*`/`s*`/`u*`/`c*`/`a*`/`r*` prefix convention.
+- 3DS CROs carry **true linker symbol tables** (name→address): 96 modules — 49
+  `roEm*` (enemy AI), 26 `roEms*`, 16 `roPlayerQuest*`, plus
+  village/title/result/quest/swkbd. Full class APIs incl. enum taxonomy (`nShell::`,
+  `nHit::`, `MOT_TYPE`); field asserts (`em->mEmScale`, `fw->mKabeHeight`,
+  `fw->mNoNikuTimer`); CRO0 magic at file offset 0x80. The CRR is nameless —
+  main-binary names come from the CRO import tables.
+- 28 `mParam.*`/`cmnData.*` struct-field strings exist in **all** Switch builds —
+  directly usable MHGU field names (romanized JP: `hokaku`=capture, …).
+- 3DS naming matches the 1.0 strings (`uBaseModel`, `uFestaChar`, `nEnemy`) →
+  lineage confirmed, join keys exist.
+
+### How names reach the target
+
+```
+MHX 3DS ── semantic DB (names, signatures, fields, enums, hierarchy)
+   │  join on class + signature
+   ▼
+MHXX 1.0 ── name→address map (DTI string → struct → vtable/method xrefs)
+   │  same-generation JP code: byte-level function matching
+   ▼
+MHXX final ── ≈ MHGU code, short hop ──►  MHGU (target)
+```
+
+Multi-oracle: matching is per-function, so every donor pair only adds coverage —
+direct 1.0→MHGU matching stays as fallback wherever the bridge drops.
+
+### Pipeline (new tooling, `tools/symbols/`)
+
+- [x] Identify + acquire donors
+- [ ] Parse CRO/CRR symbol tables (3DS) → semantic name DB (class → methods,
+      signatures, fields, enums, hierarchy)
+- [ ] Ghidra headless on 1.0: xref name string → DTI struct → vtable/methods →
+      `name → address` map
+- [ ] Join 3DS semantic DB ↔ 1.0 map on class+signature
+- [ ] Normalized byte-signature matcher (mask immediates/pool words) for the
+      1.0→final→MHGU hops; report per-hop function match rates
+- [ ] Import matched names + class structure into the MHGU Ghidra project
+- [ ] Emit first type headers (`include/`) from the DTI class map
+- [ ] (later, if obtainable) MHXX 3DS — expansion-monster CRO symbols; not on
+      debugging.games, WANTED/CONTRIBUTING there are options
+
 ## Restart mechanics (agreed)
 
 - [ ] Clear and rebuild the ledger (`config/main/ledger.tsv` + generated state).
@@ -58,6 +171,189 @@ The first pass optimized for agent cost per byte-match. That produced:
 - [ ] Revise tooling — most of `tools/` survives (gate, ledger infra, loop, tests);
       prompts/templates that encode fixed-offset patterns do not.
 - [ ] Redo the decompilation from scratch under the new rules.
+
+## External corroboration: MHGURecomp (checked 2026-11-24)
+
+[morerokk/MHGURecomp](https://github.com/morerokk/MHGURecomp) — a static recompilation
+of MHGU to C (MIT; cloned to `baserom/work/ref/MHGURecomp/` for reference). Verified
+against our binaries:
+
+- **Their required build is our exact target.** They pin `main` build ID
+  `FB08F1D20FD1204F…` = our `baserom/main.nso` module_id — their entire analysis
+  applies to our binary.
+- **SDK version correction:** build-path strings in all late builds read
+  `D:/NX_SDK/NintendoSDK-4_4_2/...` — the SDK is **4.4.2** (our docs said "4.4.x";
+  the `4.4.1` figure is the *SdkAddon* component, a different field). Config string
+  `NX-NXFP2-a32` present in all four builds.
+- **MHXX 1.0 was built with NintendoSDK 1.4.2** (`D:/NX_SDK/NintendoSDK-1_4_2/…`) —
+  much older than MHGU's 4.4.2. Consequence: the 1.0→final hop crosses an SDK
+  upgrade, so SDK-inline-heavy code differs there even where game code doesn't;
+  prefer game-code anchors when porting names across that hop. (final→MHGU crosses
+  no SDK change.)
+- **ARM mode only** (no Thumb) — confirmed independently.
+- **`.ARM.exidx` covers every function** (their `tools/gen.py` uses it for function
+  discovery) — an independent function-boundary oracle for the ledger, and proof the
+  game was built *with* unwind tables (so no `-fno-unwind-tables` in the pin, which
+  matches).
+- Not a compiler-identification source: they lift to C for *behavioral* equivalence
+  on x86-64 and never needed the original compiler. Our clang-fork question remains
+  ours alone.
+- Worth borrowing later: `tools/lifter.py`/`neon.py` (second implementation of
+  AArch32+VFP+NEON semantics to cross-check our probes), `runtime/services/` (nn::
+  semantics), `docs/research/` (skill-points, small-monster-sync — MHGU struct
+  semantics), and their MIT/game-code-separated licensing pattern.
+
+## Community tooling evaluations (AGENTS review item 5)
+
+Evaluating open-ead/community tools for adoption (clones under `baserom/work/ref/`).
+Reports so far:
+
+- **nx-decomp-tools → viking** (both MIT). The old repo is inactive; **viking** is the
+  official rewrite (v0.1.7, Nov 2026, very active): Python ≥3.14 package + Rust core,
+  CLI with `check` (relocation-aware bytecode verify), `listsym`, `progress`,
+  `decompme` (decomp.me scratch upload — matches our review-UI goal), `setup`, `fl`
+  (function lists). Still **AArch64-only by assumption, not by design**: the coupling
+  is ~900 lines — `function_checker.rs` (420, ADRP-state machine + arm64 capstone),
+  `capstone_util.rs` (93), `elf/` (~560, `R_AARCH64_*`, PLT stride 0x10, GOT entry 8),
+  `diff_settings.py` (arch string). `fl`/`progress`/`decompme`/CLI are arch-agnostic.
+- **Fork sizing (AArch32 port)**: feasible and small. Real work = replacing the
+  ADRP state machine with an ARM32 literal-pool/GOT tracker (our bytegate + Ghidra
+  loader already understand these idioms); ARM-mode-only target (no Thumb) halves the
+  problem. **Both risks resolved (2026-11-24):** (1) *capstone arm32 decode* — verified
+  against devkitARM objdump ground truth on a 6 MB `.text` slice: all ARMv8-A FP classes
+  (`vsel*`/`vmaxnm`/`vminnm`/`vrintm`/`vrinta`/`vcvtp`), NEON (`vmax`/`vmin`/`vld1`) and
+  every predicated core form (`ldrbne`, `bxne`, `popne {…,pc}`, …) decode correctly
+  (capstone 5.0.x). Only undefined/pool-word encodings fail — the checker must treat
+  literal-pool words as data regardless, and our bytegate already has that pool
+  awareness to borrow. (2) *NSO→ELF input path* — solved by nx2elf (below).
+  Strategy: fork, land an arch-abstraction refactor first (upstreamable), port behind
+  config, keep MHGU facts in config; validate against our ~2,300 known-matched corpus
+  (an oracle most ports lack). Our bytegate stays authoritative until the fork proves
+  itself. Environment costs agreed as non-blockers: Python 3.14 via uv, Rust via
+  Dockerfile build stage / devcontainer feature.
+- **shuffle2/nx2elf** (no license — see caveat): **verified working on our exact
+  target**. Built unmodified, converted `baserom/main.nso` → ELF32/EM_ARM/EABI-v5
+  with correct build ID, full `.dynsym`, `.rel.dyn` (171k `R_ARM_RELATIVE`, 1.3k
+  `R_ARM_ABS32`, 11 `R_ARM_GLOB_DAT`), `.rel.plt` (695 `R_ARM_JUMP_SLOT`), and the
+  `.text`-end import stubs reconstructed as a proper `.plt` (20-byte header + 695 ×
+  12-byte entries) + `.got`/`.got.plt`. README's "no 32-bit" known-issue is stale
+  (PR #21, 2026-04). This is exactly the ELF shape viking consumes → the fork's input
+  path is solved. Caveats: **no LICENSE file** (use locally; do not vendor/redistribute;
+  options: ask upstream, or write our own converter later — we know the format);
+  rebases to 0 (ledger addresses map by −0x60000000); `.ARM.exidx` not carried into
+  the ELF (our tools read it from the NSO directly). Output: `baserom/work/nx2elf/main.elf`
+  (git-ignored). **Consumption (decided 2026-11-24): git submodule**, matching what
+  other projects in the family do — not vendored into our repo, not baked into the
+  container image; contributors build it from the submodule locally (g++ + make, no
+  deps). Referencing upstream instead of redistributing also sidesteps the
+  missing-license problem.
+
+- **open-ead/botw-lib-musl**: a **binary-only** build of musl libc 1.2.2 (MIT) —
+  headers + `libc.so` + stub `.a`s + CRT objects + `musl-clang` wrapper scripts —
+  that the BotW decomp links its *rebuilt* executable against, because Nintendo's
+  SDK libc is proprietary and a runnable rebuild still needs *some* libc.
+  **Decision: don't adopt.** (1) The build is **AArch64 ELF64 only** — useless for
+  our AArch32 target, headers included (`bits/alltypes.h` is arch-generated).
+  (2) The premise doesn't transfer: MHGU's libc is NintendoSDK's — under the new
+  scope we don't byte-match SDK code, and if we ever did, substituting musl would
+  guarantee mismatches; the repo has no build scripts to retarget anyway. (3) We have no linking-against-libc need today (per-function
+  gate; the vendor link is already known-unreproducible by GNU ld/lld). If a
+  runnable rebuild ever becomes a goal, building musl for ARM32 from source
+  ourselves is trivial compared to everything else that goal implies.
+
+- **open-ead/sead, eui, agl, EventFlow, Nitr4m12/xlink2**: **not applicable** —
+  Nintendo EAD first-party libraries, confirmed absent from MHGU's binary (0 string
+  hits; see *Scope: game code only*). No code overlap → nothing to import. Residual
+  value as *conventions* references only (sead: matching-C++ style and the
+  `MATCHING_HACK_NX_CLANG` precedent; the family layout for submodule-organized
+  library projects).
+
+- **open-ead/NintendoSDK-NEX**: open-ead's decomp of NEX (Quazal Rendez-Vous
+  derivative) — the same library MHGU embeds (4.4.0 AGQ). **Decision: adopt as
+  reference; don't import code.** Facts: targets **NEX 4.1.2-apprs** (SMO 1.0.0)
+  only — version mismatch with our 4.4.0, so their objects won't byte-match our NEX
+  code; early-stage (~30 `.cpp`, mostly OnlineCore platform core); **no LICENSE
+  file** (unlike most open-ead repos — treat as reference-only, contribute upstream
+  rather than copying). Value under the game-code-only scope: (1) **headers** for
+  the NEX API surface — class layouts/declarations to compile Capcom's online code
+  against (4.1.x↔4.4.0 same major; verify per-class when used); (2) **donor intel**
+  — The Binding of Isaac: Afterbirth+ ships a *debug* NEX 4.0.2 (asserts in nearly
+  every function; `docs/paths.txt` = 241 file paths), Minecraft Wii U has NEX
+  3.9.1/3.10.0 symbols without LTO — the same donor pattern as our MHXX 1.0;
+  (3) **classification anchors** — MHGU's `.rodata` holds **76 OnlineCore/RendezVous
+  assert strings** (same paths as their list) → identifies NEX regions for the
+  ledger's sdk class; (4) **LTO warning** — Switch NEX is built `-flto`
+  (cross-module inlining), so NEX functions in MHGU don't map 1:1 to NEX TUs;
+  expect "merged" code when we get there. **Consumed as a pair with nnsdk** — NEX
+  deliberately doesn't submodule nnsdk (circular-dependency avoidance); the
+  consuming project is expected to provide it. **Gap noted:** pia
+  5.2.15 (MHGU's actual P2P layer) has no known open decomp — this project covers
+  NEX only.
+
+- **open-ead/nnware**: decomp of NintendoWare modules (`nn::atk`, `nn::font`,
+  `nn::g3d`, `nn::ui2d`, `nn::vfx` — headers mostly from OdysseyReversed; 5 `.cpp`,
+  40 headers, no LICENSE file). **Decision: not applicable** — MHGU uses none of
+  these modules (0 hits in the import table and `.rodata`; Capcom's engine replaces
+  them). Skipped (2026-11-24). Residual value: its **AGENTS.md/CONTRIBUTING.md is a
+  contribution-framework reference** for pillar 4 — notable rules: no inline asm for
+  matching (prefer an honest non-match for register-allocation-only diffs), no
+  `goto` unless plausible in the original, no disassembly in code/comments/commits,
+  human review before any PR, small focused PRs, disclose AI vendor/model in
+  commit messages.
+
+- **open-ead/nnsdk**: user-created `nn::` SDK headers for matching decomps (RE'd
+  from public sources; 198 headers across ~35 namespaces — fs, hid, audio, account,
+  socket, nifm, friends, swkbd, bcat, oe, vi, time, crypto, os, err, … — broad
+  overlap with MHGU's 343 `nn::` imports) plus decomps of statically-linked SDK
+  modules (`lib/nvn`, `lib/gfx`, 32 `.cpp` — not needed: MHGU *imports* NVN rather
+  than embedding it). Very active (commits this week). **Decision: adopt as a git
+  submodule** — this is the `nn::` declaration source for compiling game code, and
+  the pairing NEX expects the consuming project to provide. Caveats: (1) **no
+  LICENSE file** (same posture as NEX: consume and contribute upstream, don't copy
+  files in); (2) **headers target AArch64 games** — declarations/prototypes are
+  arch-neutral, but structs with pointer/`size_t` members lay out differently under
+  our ILP32 target; audit for 64-bit assumptions (`static_assert(sizeof…)`, padding
+  arrays, `alignas(8)`) per-use — the compiler reproduces ARM32 layouts correctly
+  *if* the definitions are faithful; (3) **SDK-version drift** — written against
+  newer SDKs than our 4.4.2; verify signatures per-use against our exact import
+  table (the mangled names are ground truth); (4) `nnmusl.h` reflects the
+  BotW-family musl setup, not NintendoSDK libc — libc-adjacent declarations are
+  ours to write.
+
+All queue items evaluated (2026-11-24). Adopted: **viking** (fork for AArch32),
+**nx2elf** (submodule), **NintendoSDK-NEX** (reference, +nnsdk pair),
+**nnsdk** (submodule). Skipped: nx-decomp-tools-binaries, botw-lib-musl,
+sead/eui/agl/EventFlow/xlink2, nnware.
+
+## Viking fork: AArch32 port (required workstream)
+
+The central-tooling bet **requires** an AArch32-compatible patch/fork of viking:
+without it `check` cannot decode our instructions and the ELF module cannot read our
+relocations. This runs **in parallel with Phase 0** (symbol & data model) — not
+before, not after.
+
+Scope (from the sizing above, ~900 coupled lines):
+
+- `cmd_check/function_checker.rs` — replace the ADRP state machine with an ARM32
+  literal-pool/GOT tracker; literal-pool words treated as data (byte-compared, not
+  disassembled — pool awareness borrowed from our bytegate); B/BL + tail-call
+  handling adapted to ARM32 veneers.
+- `cmd_check/capstone_util.rs` — arm32 operand model (incl. shifter operands).
+- `elf/` — `R_ARM_*` constants, PLT = 20-byte header + 12-byte entries, GOT entry
+  4 bytes, ELF32.
+- `asm_differ/env/diff_settings.py` — arch string.
+- Arch abstraction lands **first** as a no-behavior-change refactor (the
+  upstreamable PR); the port sits behind config (`arch = "arm32"`); every MHGU
+  specific (paths, veneer shape, function-list format) stays in our config files.
+
+De-risked already (see evaluations above): nx2elf input path verified on the real
+target; capstone arm32 decodes our full instruction set (ARMv8-A FP, NEON,
+predication).
+
+Gate discipline: our bytegate stays the authoritative gate until the fork's `check`
+validates against the ~2,300-function matched corpus (zero false mismatches on
+byte-identical pairs; synthesized corruptions all caught). Upstream early so we ride
+viking's churn instead of diverging from it.
 
 ## What survives untouched
 
@@ -73,14 +369,14 @@ The first pass optimized for agent cost per byte-match. That produced:
 
 | # | Question | Options | Status |
 | --- | --- | --- | --- |
-| 1 | License | Keep GPL-3.0 / switch to CC0 (letter's recommendation; standard for matching decomps, maximizes cross-project reuse; trivial to change now, hard once contributors join) | open |
-| 2 | MHXX symbol file | What format is the debugging.games dump? How to map JP-build symbols onto the MHGU update build (byte-signature matching, BinDiff/Diaphora-style)? | open |
+| 1 | License | Keep GPL-3.0 / switch to CC0 (letter's recommendation; standard for matching decomps, maximizes cross-project reuse; trivial to change now, hard once contributors join) | **Decided (2026-11-24): keep GPL-3.0.** Copyleft chosen deliberately; contribution docs should state it plainly so inbound licensing is never ambiguous |
+| 2 | MHXX symbol file | What format is the debugging.games dump? How to map JP-build symbols onto the MHGU update build (byte-signature matching, BinDiff/Diaphora-style)? | **Resolved (2026-11-24):** the file is not a symbol map — it's the **MHXX (JP) `main` NSO itself**, a full donor binary. Its `.rodata` carries **14,635 unique mangled C++ symbol strings** (vs 587 in MHGU): MT Framework DTI reflection names + NintendoSDK RTTI names — real classes (`cGUIObject`, `cItemPouch`, `nEnemy`, `sSound`…), methods with signatures, statics/constants, and the game's module prefixes (`n*`/`s*`/`u*`/`c*`/`a*`/`r*`). Port path: string→DTI-struct→vtable/method xref in Ghidra → name→address map → normalized byte-signature match onto MHGU. Extracted at `baserom/work/nso_mhxx/` (never committed) |
 | 3 | New "definition of done" | Byte match + typed members + naming + relocation check; what exactly is the readability bar, and who/what enforces it? | open |
-| 4 | Fixed-offset escape hatch | Are there *any* legitimate fixed-offset cases (e.g. genuinely untyped scratch access)? Letter says hard rule; exact wording TBD | open |
+| 4 | Fixed-offset escape hatch | Are there *any* legitimate fixed-offset cases (e.g. genuinely untyped scratch access)? Letter says hard rule; exact wording TBD | **Decided: zero tolerance.** No offsets into game structures in `src/`; unknown regions are declared padding in a single header (partial-struct idiom, `static_assert` on offsetof/sizeof); exploration happens in Ghidra/notes, never in the tree; functions become eligible only when their types exist. Candidate-tier human review absorbs "was the original idiom genuinely `char*`?" edge cases |
 | 5 | Ledger schema | Rebuild from scratch — keep the partition model? Add per-entry typing/readability state? | open |
 | 6 | Model-loop role | Keep the LLM loop under the new rules (rewritten prompts, no offset templates)? What changes in the gate? | open |
 | 7 | lemiur's Game-Decompilation-Skill-For-Claude | Review later for anything worth borrowing (user's workflow is script-driven) | parked |
-| 8 | Generated-vs-reviewed tiers | Letter implies unreadable output shouldn't count as matched at all — collapse the tier system? **Leaning:** keep a "generated/candidate" tier (byte-matched, not yet human-reviewed) that only becomes *match* after review | open — inclined to keep a candidate tier |
+| 8 | Generated-vs-reviewed tiers | Letter implies unreadable output shouldn't count as matched at all — collapse the tier system? | **Decided (2026-11-24):** collapsed — see review-log row "Generated vs. reviewed code". No third tier in the ledger; candidates exist only in auxiliary tracking, never as `matched` |
 
 ## AGENTS.md section review log
 
@@ -88,13 +384,13 @@ Reviewing section by section; dispositions recorded here as decided.
 
 | AGENTS.md section | Proposed disposition | Decision |
 | --- | --- | --- |
-| What this project is | Keep, add readability/contribution framing | pending |
+| What this project is | Keep, add readability/contribution framing | **Decided (2026-11-24):** keep the section's shape; add one framing sentence (readability-first, built for outside contribution from day one). Contribution *mechanics* live outside it — planned `CONTRIBUTING.md`; AGENTS.md may gain a pointer note once the mechanics are defined |
 | Core principles | **Rewrite** — add "typed members, never fixed offsets", "readability is a gate criterion"; delete "byte-match first, readability second" | **Agreed** — rewrite with the readability-first framing ("readability comes first; byte matching is the validation") + no-fixed-offsets rule; old principle 5 deleted |
-| README is human-facing | Keep (orthogonal workflow convention) | pending |
-| Generated vs. reviewed code | Delete or collapse — no unreadable tier under new rules | **Open** — leaning to keep a "generated/candidate" tier: byte-matched output counts as *candidate* and becomes *match* only after human review |
-| Environment & pins | Keep unchanged | pending |
+| README is human-facing | Keep the convention, replace the mechanism | **Decided (2026-11-24):** drop the inline `>🤖`/`🤖<` markers. The README gains a reserved end-of-file section titled **"Agent notes for review"** — the *only* part agents may edit. Agents add entries there as bullet points / short summaries; a human promotes them into the main body and deletes the entry. Everything else in the README is human-only |
+| Generated vs. reviewed code | Collapse to two ledger states + review gate | **Decided (2026-11-24):** ledger status is just **matched / unmatched** (kinds like import-stub stay a separate axis, not states). `matched` requires the byte gate + human review; approval attribution is the git commit that introduces the file into `src/` (blame) — no in-file marker. `src/` = matched only. **`wip/`** (committed) holds everything in progress: byte-passing-but-unreviewed code *and* readable near-misses. No index ledger — the directory itself is the queue and everything committed there is up for grabs. Review tooling (decomp.me-style bytegate/asm-diff compare, possibly decomp.me integration) deferred to the tooling phase |
+| Environment & pins | Keep unchanged | **Decided (2026-11-24):** keep the pins, modernize the tooling story. **Keep:** Ghidra 12.1.2 + SHA, Java 21, Switch Loader 1.6.1 full tag + SHA, clang 4.0.1 + tarball SHA, libtinfo5, `ubuntu:24.04` base, the Ghidra-project-location rules, and the never-change-without-approval stance. **Add to the pins table:** devkitARM binutils (`arm-none-eabi-objdump` is already our load-bearing reference decoder); Python 3.14 (uv-managed — container bump rides the viking workstream; existing `tools/` are stdlib-only and unaffected) and a Rust toolchain (Dockerfile build stage or devcontainer feature) for the viking fork. **Remove:** nothing from the table; nstool/hactool stay unmentioned (dump-acquisition workflows are not documented). **New "Submodules" block** (family convention, placements proposed): `tools/nx2elf` (contributors build locally, g++ + make), `lib/nnsdk` (the `nn::` header source, also consumed by NEX), `lib/NintendoSDK-NEX` later when online code needs it, `tools/viking` (our AArch32 fork, once it exists). Submodules are commit-pinned like everything else |
 | Architecture (confirmed) | Keep unchanged | pending |
-| Compiler & runtime (pin, residuals, config search) | Keep as evidence; reframe "source shapes" — delete offset-teaching templates, keep compiler-behavior facts | **Agreed** — scrap ALL current templates; rework templates later under the new rules |
+| Compiler & runtime (pin, residuals, config search) | Keep as evidence; reframe "source shapes" — delete offset-teaching templates, keep compiler-behavior facts | **Agreed** — scrap ALL current templates; rework templates later under the new rules. When rewriting: correct the SDK version to NintendoSDK **4.4.2** (build-path strings; the 4.4.1 figure is the SdkAddon component) |
 | Veneers / re-gate / repair / benchmark / aligned feedback | Keep, revise for new gate criteria | pending |
 | Inline-assembly rule | Keep; joins the no-fixed-offsets rule as hard gates | pending |
 | Validation / definition of done | **Rewrite** — byte match AND typing/readability | pending |
