@@ -2,8 +2,8 @@
   "name": "mhgu-decomp",
 
   "build": {
-    "dockerfile": "Dockerfile",
-    "context": "..",
+    "dockerfile": "${localWorkspaceFolder}/.devcontainer/Dockerfile",
+    "context": "${localWorkspaceFolder}",
     "args": {
       // Treat as PINNED; change only deliberately (see AGENTS.md).
       // 12.1.2 (not 12.1.4) to match the prebuilt Switch-Loader extension.
