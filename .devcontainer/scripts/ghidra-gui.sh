@@ -21,7 +21,12 @@ case "$mode" in
 
   vnc)
     # Virtual framebuffer + VNC + noVNC, then Ghidra on the virtual display.
+    # VS Code Dev Containers forwards the host's Wayland socket via
+    # WAYLAND_DISPLAY; x11vnc sees it and refuses to start, so drop it here.
+    unset WAYLAND_DISPLAY
+    export XDG_SESSION_TYPE=x11
     Xvfb :1 -screen 0 1280x800x24 &
+    for _ in $(seq 50); do [ -e /tmp/.X11-unix/X1 ] && break; sleep 0.1; done
     x11vnc -display :1 -forever -nopw -shared -quiet &
     websockify --web /usr/share/novnc/ 6080 localhost:5900 &
     DISPLAY=:1 exec "${GHIDRA_HOME}/ghidraRun"
