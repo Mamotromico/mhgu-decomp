@@ -1,2 +1,0 @@
-extern "C" int func_6130e480(char *p);
-extern "C" int func_6130e480(char *p) { return *(int *)(p + 16); }
