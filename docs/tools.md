@@ -132,7 +132,25 @@ architecture-independent.
 | --- | --- | --- |
 | `wip.py` | Seeds a `wip/` file from the Ghidra draft, re-gates on save with an aligned diff, runs the rule checker, rewrites the header. | Planned |
 | Promotion tool | Moves a function from `wip/` into its translation unit in `src/` and strips the header. | Planned |
-| `tools/symbols/` | Symbol pipeline: donor parsing, name matching, type emission. See [symbols.md](symbols.md). | Planned |
+| `tools/symbols/` | Symbol pipeline: donor parsing, name matching, type emission. See [symbols.md](symbols.md). | Donor parsing, 3DS → MHXX and MHXX → MHGU matching active; type emission planned |
+| `SeedFunctionStarts.java` | Seeds function starts from `.ARM.exidx` and `R_ARM_RELATIVE` targets before auto-analysis. | Active (donors); not yet wired into `inventory.sh` |
+| `DisableParamId.java` | Headless pre-script: turns off Decompiler Parameter ID for the auto-analysis that follows. | Active (donors) |
+| `ExportDtiMap.java` | Exports the DTI class map: name, parent, size, `newInstance`, class vtable and slots. Handles clang (Switch) and armcc (3DS) code. | Active |
+| `Setup3dsStatic.java`, `SeedInitArray.java` | Prepare the 3DS static module for analysis: segments, labels, function starts, static initializers. | Active (donors) |
+| `join_dti.py` | Pairs two builds' DTI maps by class and vtable slot; carries names and reports function pairs. | Active |
+| `ExportCallGraph.java` | Exports each function's ordered calls, function pointers, strings and data references. | Active |
+| `cro_link.py`, `LoadCroImage.java`, `BindImportStubs.java` | Link the 3DS static module and its CROs into one program: relocations, imports, import stubs as thunks. | Active (donors) |
+| `ctr_extract.py` | Extract a decrypted 3DS cartridge image into `ExeFS/` (decompressed `code.bin`) and `RomFS/`. | Active (donors) |
+| `callgraph_match.py` | Matches functions between two builds by call graph from seed pairs (and by link order for builds of one lineage), verifies pairs against their neighbours; scores itself on withheld seeds. | Active |
+| `merge_names.py` | Adds a hop's carried names to a symbol table, giving the donor table for the next hop. | Active |
+| `class_table.py` | Builds the target's class table (qualified names, parents first) from its DTI map and a named donor's. | Active |
+| `ImportSymbols.java` | Imports names, signatures, class namespaces and sized class structures into a Ghidra program. | Active |
+| `ExportProperties.java`, `property_fields.py`, `ImportFields.java` | Recover reflected fields from `createProperty()`, check them per class and write them into the class structures. | Active |
+| `virtual_names.py`, `ImportVirtualNames.java` | Name virtual functions from the vtable slot they fill, propagated through the class tree, and write the names and signatures into Ghidra. | Active |
+| `vtable_names.py` | Names or attributes to a class the virtual functions of all exported vtables (classes without a DTI too), through same-slot method groups and a destructor rule. | Active |
+| `ExportVtableSlots.java` | Exports the slots of every exported vtable (`_ZTV`) with the current function names, for `vtable_names.py`. | Active |
+| `header_virtuals.py` | Names virtual functions from a library's headers by Itanium vtable order, where slot counts and known names agree (NintendoSDK-NEX). | Active |
+| `ExportMethodInputs.java`, `this_static.py` | Decide member or static for class methods the demangler left without `this`, from the registers each reads on entry; members get `this` through `ImportVirtualNames.java`. | Active |
 
 ## Model loop — `tools/loop/`, `tools/ledger/`
 

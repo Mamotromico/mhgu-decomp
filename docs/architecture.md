@@ -209,7 +209,7 @@ pia 5.2.15, MHGU's P2P networking layer, has no known public decompilation.
   exact target. Useful parts: `tools/lifter.py` and `neon.py` (a second AArch32 + VFP +
   NEON semantics implementation for cross-checking), `runtime/services/` (`nn::`
   semantics) and `docs/research/` (MHGU struct semantics).
-- **Fexty12573/forge.** An MHGU modding framework (a devkitARM/GCC homebrew `subsdk`)
+- **Fexty12573/forge** (MIT). An MHGU modding framework (a devkitARM/GCC homebrew `subsdk`)
   with internal data-structure hints.
 
 ### Conventions and prior art
