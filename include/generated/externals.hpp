@@ -2,7 +2,7 @@
 // Phase A candidates: the mangled symbol is pinned with asm(); the return type is a
 // 'void' PLACEHOLDER (mangling does not encode it) and a 'qualified' name may be a
 // free function or a member. Promote real declarations into include/<ns>/ as types
-// are reconstructed; see docs/llm-harness-design.md. Regenerate with --check in CI.
+// are reconstructed; see docs/workflow.md. Regenerate with --check in CI.
 // 181 of 761 externals are expressible with today's type knowledge.
 
 #pragma once

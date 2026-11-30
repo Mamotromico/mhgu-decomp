@@ -152,25 +152,20 @@ architecture-independent.
 | `header_virtuals.py` | Names virtual functions from a library's headers by Itanium vtable order, where slot counts and known names agree (NintendoSDK-NEX). | Active |
 | `ExportMethodInputs.java`, `this_static.py` | Decide member or static for class methods the demangler left without `this`, from the registers each reads on entry; members get `this` through `ImportVirtualNames.java`. | Active |
 
-## Model loop — `tools/loop/`, `tools/ledger/`
+## Model loop
 
-The model loop's role under the current workflow is an open question; these tools
-are kept until it is settled.
+The old loop (`tools/loop/`: driver, model client, context bundles, work list,
+attempt log, near-miss bank, repair, benchmarks) was removed in the restart. It will
+be rebuilt as one tool, ideally visual, that serves both model runs and manual
+decompiling (see [workflow.md](workflow.md)).
+These `tools/ledger/` tools served it and are reviewed one by one (see the plan's
+Tools revision):
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
-| `run.py` | The driver: select, build context, call the model, write, gate. | Under review |
-| `model.py` | OpenAI-compatible chat-completions client. | Under review |
-| `bundle.py` | Builds the model's per-function context: annotated disassembly, reference bytes, callees. | Under review |
-| `worklist.py` | Selects and orders work from the ledger. | Under review |
 | `complexity.py` | Easy-first difficulty ranking of functions. | Under review |
 | `shapes.py`, `shape_report.py` | Normalised instruction-shape signatures and a histogram over pending functions. | Under review (templates) |
 | `templates.py` | Deterministic source templates for trivial shapes. | Retiring |
-| `attempts.py` | Append-only attempt log. | Retiring |
-| `nearmiss.py` | Near-miss bank. | Retiring |
-| `regate_candidates.py` | Re-gates stored loop candidates. | Retiring |
-| `repair.py` | Minimal-edit repair of near misses. | Retiring |
-| `benchmark.py`, `experiment.py` | Fixed evaluation sets and per-variant reports. | Retiring |
 | `disasm.py` | Decoded instruction pairs for model feedback. | Retiring |
 
 ## Tests

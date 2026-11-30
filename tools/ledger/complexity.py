@@ -1,6 +1,6 @@
 """An easy-first ordering over ledger function entries — the "what next" ranking.
 
-The ledger is the queue (``docs/llm-harness-design.md`` → *Worklist*), but its natural
+The ledger is the queue, but its natural
 order is ``(module, addr)``, i.e. link order. Link order says nothing about *difficulty*:
 the first pending function in ``main`` is the runtime initializer ``_init``, near the worst
 possible place to start. This module supplies a difficulty key so a caller can order the

@@ -2,7 +2,7 @@
 
 The ledger reproduces the exact Itanium-**mangled** name of every external (``dynsym``), and
 mangling *encodes the parameter types*, so a demangle pass recovers each signature almost for
-free (``docs/llm-harness-design.md`` → *The declaration layer*). This tool performs that pass
+free (``docs/workflow.md`` → *Declarations*). This tool performs that pass
 and writes, under ``include/generated/``:
 
 * ``externals.tsv`` — the review catalog: ``mangled`` / ``demangled`` / parsed ``kind`` /
@@ -261,7 +261,7 @@ def render_header(rows: list[dict]) -> str:
         "// Phase A candidates: the mangled symbol is pinned with asm(); the return type is a",
         "// 'void' PLACEHOLDER (mangling does not encode it) and a 'qualified' name may be a",
         "// free function or a member. Promote real declarations into include/<ns>/ as types",
-        "// are reconstructed; see docs/llm-harness-design.md. Regenerate with --check in CI.",
+        "// are reconstructed; see docs/workflow.md. Regenerate with --check in CI.",
         f"// {len(hints)} of {len(rows)} externals are expressible with today's type knowledge.",
         "",
         "#pragma once",

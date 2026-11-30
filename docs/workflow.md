@@ -88,8 +88,14 @@ its output goes through the same promotion.
 - **Readability passes** (renaming, folding temporaries, reshaping loops) are welcome
   whenever the gate re-verifies identical bytes.
 
-**Open:** `run.py`'s exact shape under these rules (queue order, prompts, and how it
-uses the checker) is still to be decided.
+**Open:** the decompiling tool that replaces the old loop (removed in the restart):
+one tool, ideally visual, for both model runs and manual work. Its queue order,
+prompts and use of the checker are still to be decided.
+
+Lesson from the old loop: each function's context bundle held its own copy of the
+whole 20.9 MB `.text` block instead of the function's bytes, and 30,108 bundles took
+179 GB. The new tool keeps per-function bytes only, or reads them from one shared copy
+of the executable.
 
 ## Rule checker
 

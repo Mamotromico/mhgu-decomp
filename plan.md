@@ -5,34 +5,124 @@ only what is not done or not decided yet.
 
 ## Restart
 
-- [ ] Clear and rebuild the ledger (`config/main/ledger.tsv` and generated state).
-- [ ] Delete all current `src/**/*.cpp` and the old attempt backlog.
+- [ ] Clear and rebuild the ledger (`config/main/ledger.tsv` and generated state), with
+      the names and class attribution from the symbol pipeline: game / MT Framework /
+      sdk / oss / unknown, source files grouped by static initializer (one per file;
+      the game has no Capcom source paths in its strings).
+- [x] Delete all current `src/**/*.cpp` and the old attempt backlog (`baserom/work/attempts/`, `baserom/work/nearmiss/`).
 - [ ] Revise `tools/`: keep the survivors, remove the retired subsystems, and add the
-      new tooling (see [docs/tools.md](docs/tools.md)).
+      new tooling (see [Tools revision](#tools-revision) and [docs/tools.md](docs/tools.md)).
 - [ ] Update the devcontainer: LLVM 20, the `clang-4` symlinks, the `PATH` change, the
       added pins and the submodules.
 - [ ] Symbol and data-model groundwork, in parallel with the viking fork.
 - [ ] Redo the decompilation from scratch under the new rules.
 
+## Tools revision
+
+One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
+delete with a reason, fix what depends on it, update its tests and
+[docs/tools.md](docs/tools.md).
+
+1. [x] Remove the model loop (`tools/loop/`, `tests/loop/`, `config/model.json`) and the
+       empty `tools/forge/`. It comes back as a new tool, ideally visual, for both
+       model runs and manual decompiling. `docs/llm-harness-design.md` removed;
+       its surviving decisions are in `docs/workflow.md`.
+2. [x] `regate_candidates.py`: deleted; it re-gated the old attempt log's candidates.
+3. [ ] `templates.py`, `shapes.py`, `shape_report.py`: the template mechanism (open
+       question 4); `shape_report.py` imports the loop's `bundle`.
+4. [ ] `complexity.py`: the loop's matchability key; `importstub.py` dependency.
+5. [ ] `AnnotateFunctions.java`, `DisasmFunctions.java`: context export for the model.
+6. [ ] The gate: `bytegate.py`, `disasm.py` (marked retiring, but `bytegate.py` uses
+       it), `refcache.py`, `gotmap.py`, `dump_blocks.sh`, `DumpMemoryBlocks.java`.
+7. [ ] `revalidate.py` and `config/main/revalidate-known-residuals.tsv`; imports the
+       loop's `bundle`.
+8. [ ] `importstub.py` (stubs are linker output); used by `gen_ledger.py`,
+       `ledgerlib.py` and `complexity.py`.
+9. [ ] Function-start collection (planned): `.ARM.exidx`, relocations, branch
+       targets; `SeedFunctionStarts.java` wired into `inventory.sh`; review
+       `InventoryExport.java`.
+10. [ ] `ledgerlib.py`: the schema in [docs/ledger.md](docs/ledger.md).
+11. [ ] `gen_ledger.py`: rewrite on the collected starts, the inventory and the symbol
+        pipeline's names and classes.
+12. [ ] `validate.py`: the documented invariants; `wip/` header checks later.
+13. [ ] `reconcile.py`, `fragments.py`, `config/main/ledger.overrides.tsv`.
+14. [ ] Progress: `report.py`, `linkcheck.py`.
+15. [ ] Build inputs: `gen_compile_db.py`, `seed_externals.py`.
+16. [ ] `run_tests.py` and a last pass over [docs/tools.md](docs/tools.md).
+
 ## Symbol pipeline (`tools/symbols/`)
 
 - [x] Identify and acquire donors
-- [ ] Parse the 3DS CRS/CRO symbol tables into a semantic name database (class →
-      methods, signatures, fields, enums, hierarchy)
-- [ ] Ghidra headless on MHXX 1.0: name string → DTI struct → vtable/methods →
-      `name → address` map
-- [ ] Join the 3DS database with the MHXX 1.0 map on class and signature
-- [ ] Normalized byte-signature matcher (masking immediates and pool words) for the
-      hops to MHGU, reporting per-hop function match rates
-- [ ] Import matched names and class structure into the MHGU Ghidra project
+- [x] Parse the 3DS CRS/CRO symbol tables (`cro_symbols.py`; names and signatures
+      only, the 3DS carries no fields or enums)
+- [x] Dump the MHXX 1.0 dynamic symbols (`nso_dynsym.py`)
+- [x] Ghidra on MHXX 1.0: name string → DTI struct → vtable/methods →
+      `name → address` map (`ExportDtiMap.java`)
+- [x] 3DS static module in Ghidra and its DTI map (`dti_3ds/`); vtable-slot join
+      with MHXX 1.0 (`join_dti.py`): 47 new names, 11,544 consistent function pairs
+- [x] Call-graph matching 3DS → MHXX 1.0 (`callgraph_match.py`), on the static module
+      linked with its CROs (`cro_link.py`): 25,365 function pairs, 1,336 new names,
+      ~98 % precision on withheld seeds
+- [x] Vtables of abstract classes from symbols and derived constructors
+      (`ExportDtiMap.java`): 3DS 2,619 / 2,764 classes, MHXX 1.0 3,193 / 3,205;
+      vtables segmented by inheritance for alignment
+- [ ] The remaining unmatched named 3DS functions (1,470 static, 648 CRO exports):
+      mostly ambiguous rather than missing
+- [x] MHXX 1.0 → MHGU (`callgraph_match.py --address-order`, link order preserved):
+      68,905 function pairs (96.4 % of MHXX), 4,721 of 4,842 names carried, 99.9 %
+      precision on withheld seeds; merged table `symbols/mhgu_merged.tsv`
+- [ ] Normalized byte-signature matcher (masking immediates and pool words): likely
+      unnecessary now; revisit only for the 3,027 unpaired MHGU functions
+- [x] Import matched names and class structure into the MHGU Ghidra project
+      (`baserom/ghidra/mhgu-decomp`, `ImportSymbols.java`): 3,205 class structures,
+      13,476 demangled names, 11,354 DTI labels
+- [x] Reflected fields from `createProperty()` (`ExportProperties.java`,
+      `property_fields.py`, `ImportFields.java`): 6,921 fields in 1,006 classes,
+      MT value types defined
+- [x] Re-check the MHXX 1.0 → MHGU names: neighbour verification in
+      `callgraph_match.py` dropped 126 pairs (16 named, mostly NEX/Pia job steps;
+      no correct withheld pair lost, wrong 3 → 1); project replayed from the
+      pre-import backup (`LocalDecideNextHost` is now `PacketOut::~PacketOut`).
+      3DS → MHXX rerun with `--verify neighbours --min-agreement 0.2` (13 names
+      dropped, no correct withheld pair lost, wrong 11 → 9), then both later steps
+      rerun
+- [x] Virtual functions named from their slot (`virtual_names.py`; 14,406) and from
+      all exported vtables (`vtable_names.py`; 2,957 named, 2,793 attributed to a
+      class)
+- [x] forge and MHGURecomp checked (`baserom/work/ext/`): forge's MT headers named
+      the `cResource` and `MtStream` slots and the property type codes
+- [x] NEX and Pia from outside sources: NintendoSDK-NEX headers (`header_virtuals.py`;
+      50 functions in 28 vtables); SwSh corroborates only. Optional lead if a donor
+      turns up: a build with full symbols (Splatoon 2 ≤3.1.0: NEX 4.3.3, Pia 5.9.1)
+- [x] Member or static for methods without `this` (`this_static.py`): 3,648 given
+      `this`, 447 left with a reason
+- [ ] Name functions from strings that name them. Pia registers each job step as a
+      function pointer with its name string (`Job::Step`). A first pass that pairs
+      them by reference order agrees with the existing name 211 times and differs 11
+      times, and leaves 100 functions with several candidate strings: the pairing
+      must come from the call's own arguments, through the decompiler. NEX protocol clients print traces with the
+      full signature (`AccountManagementClient::FindByNameRegex(ProtocolCallContext*,…)`).
+      764 such strings, 390 naming no function yet, many of them NEX result-code
+      names rather than functions: perhaps 100–150 new names
+- [ ] Name the largest unnamed introduced vtable slots by hand (`cUIObject` 10,
+      17–19; `cRemoteProcedure` 9): about 1,300 functions
+- [ ] Type the remaining demangler placeholders (`/Demangler`, about 670 non-DTI
+      types; the MT value types are done)
+- [ ] Size embedded-class properties (type 1, 178 fields) from the embedded class's
+      DTI, and the rarer geometry type codes
 - [ ] Emit the first type headers (`include/`) from the DTI class map
-- [ ] Classify the ledger (game / sdk / oss / unknown)
-- [ ] Later, if obtainable: MHXX 3DS, for expansion-monster symbols
+- [ ] Classify the ledger (game / sdk / oss / unknown). 40,101 of 63,370 functions
+      (15.3 MB) still have Ghidra's default name and 2,597 a `func_<addr>`
+      placeholder: the classification shows how much of that is game code with no
+      donor
+- [x] MHXX 3DS cartridge extracted (`ctr_extract.py`): retail modules import
+      anonymously, so it has no game names. Kept only as a possible armcc bridge
 
 ## Open questions
 
-1. **Model loop.** What `run.py` becomes: its queue order, prompts, and use of the
-   rule checker.
+1. **Decompiling tool.** The replacement for the removed loop: one tool, ideally
+   visual, for model runs and manual decompiling; its queue order, prompts and use
+   of the rule checker.
 2. **Rule set.** Which of lemiur's `[match]` rules apply to clang 4.0.1 and C++17,
    with one matcher per rule.
 3. **Stale-draft window.** How long before an inactive draft PR is closed.
