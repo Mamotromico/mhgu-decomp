@@ -111,7 +111,7 @@ class CompareBodyTests(unittest.TestCase):
         self.assertEqual(status, "invalid-extent")
 
     def test_pool_instructions_padding_and_word_match(self):
-        from complexity import function_extent
+        from refimage import function_extent
 
         instructions = struct.pack("<II", 0xE59F0004, 0xE12FFF1E)
         original = instructions + bytes(4) + struct.pack("<I", 0x12345678)
@@ -122,7 +122,7 @@ class CompareBodyTests(unittest.TestCase):
         self.assertEqual(status, "match")
 
     def test_omitted_pool_is_a_length_mismatch(self):
-        from complexity import function_extent
+        from refimage import function_extent
 
         instructions = struct.pack("<II", 0xE59F0004, 0xE12FFF1E)
         original = instructions + bytes(4) + struct.pack("<I", 0x12345678)

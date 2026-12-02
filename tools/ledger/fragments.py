@@ -27,7 +27,7 @@ Signals (all byte-pattern; ARM state only — the target is ``ARM:LE:32:v8``):
   so this is a **suspect** signal (a leaf function reached only by tail call or pointer would
   trip it).
 
-Reads the reference ``.text`` through ``complexity.load_text`` (pure Python, no Ghidra).
+Reads the reference ``.text`` through ``refimage.load_text`` (pure Python, no Ghidra).
 
 Usage::
 
@@ -42,7 +42,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from complexity import BASE_ADDR, body_of, load_text
+from refimage import BASE_ADDR, body_of, load_text
 from ledgerlib import read_entries
 
 REPO = Path(__file__).resolve().parents[2]

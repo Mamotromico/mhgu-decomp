@@ -28,16 +28,20 @@ delete with a reason, fix what depends on it, update its tests and
        model runs and manual decompiling. `docs/llm-harness-design.md` removed;
        its surviving decisions are in `docs/workflow.md`.
 2. [x] `regate_candidates.py`: deleted; it re-gated the old attempt log's candidates.
-3. [ ] `templates.py`, `shapes.py`, `shape_report.py`: the template mechanism (open
-       question 4); `shape_report.py` imports the loop's `bundle`.
-4. [ ] `complexity.py`: the loop's matchability key; `importstub.py` dependency.
+3. [x] `templates.py`, `shapes.py`, `shape_report.py`: deleted. The templates emitted
+       fixed-offset accessors on untyped pointers, which the new rules forbid, and a
+       template cannot know the class type the source must use. The shape decoder and
+       report existed only to choose templates.
+4. [x] `complexity.py`: deleted. Its easy-first ranking served only the old loop; the
+       decompiling tool picks its own queue order. The image helpers its users needed
+       (`load_text`, `body_of`, `function_extent`, `is_veneer`) moved to `refimage.py`.
 5. [ ] `AnnotateFunctions.java`, `DisasmFunctions.java`: context export for the model.
 6. [ ] The gate: `bytegate.py`, `disasm.py` (marked retiring, but `bytegate.py` uses
        it), `refcache.py`, `gotmap.py`, `dump_blocks.sh`, `DumpMemoryBlocks.java`.
 7. [ ] `revalidate.py` and `config/main/revalidate-known-residuals.tsv`; imports the
        loop's `bundle`.
-8. [ ] `importstub.py` (stubs are linker output); used by `gen_ledger.py`,
-       `ledgerlib.py` and `complexity.py`.
+8. [ ] `importstub.py` (stubs are linker output); used by `gen_ledger.py` and
+       `ledgerlib.py`; `refimage.is_veneer` exists for it.
 9. [ ] Function-start collection (planned): `.ARM.exidx`, relocations, branch
        targets; `SeedFunctionStarts.java` wired into `inventory.sh`; review
        `InventoryExport.java`.
@@ -126,5 +130,3 @@ delete with a reason, fix what depends on it, update its tests and
 2. **Rule set.** Which of lemiur's `[match]` rules apply to clang 4.0.1 and C++17,
    with one matcher per rule.
 3. **Stale-draft window.** How long before an inactive draft PR is closed.
-4. **Templates.** Whether any template mechanism is worth rebuilding under the new
-   rules.

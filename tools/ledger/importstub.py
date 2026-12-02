@@ -55,7 +55,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import complexity  # noqa: E402
+import refimage  # noqa: E402
 import gotmap  # noqa: E402
 from ledgerlib import read_entries  # noqa: E402
 
@@ -137,7 +137,7 @@ def survey(entries: list[dict], text: bytes | None,
 
     ``stubs`` is ``stub address -> GOT slot address`` (``gotmap.plt_stubs``). A row is
     reported when it is already ``kind=import-stub`` or when its body is one
-    (:func:`complexity.is_veneer`) — so a mis-typed row cannot hide.
+    (:func:`refimage.is_veneer`) — so a mis-typed row cannot hide.
 
     Each result carries ``status``, one of:
 
@@ -158,10 +158,10 @@ def survey(entries: list[dict], text: bytes | None,
         try:
             if int(e.get("size") or 0) != STUB_SIZE:
                 continue
-            body = complexity.body_of(text, e["addr"], STUB_SIZE)
+            body = refimage.body_of(text, e["addr"], STUB_SIZE)
         except ValueError:
             continue
-        looks = complexity.is_veneer(body)
+        looks = refimage.is_veneer(body)
         typed = e.get("kind") == "import-stub"
         if not looks and not typed:
             continue
@@ -264,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {args.nso}: does not exist", file=sys.stderr)
         return 2
 
-    text = complexity.load_text(args.nso)
+    text = refimage.load_text(args.nso)
     if text is None:
         print(f"error: cannot read {args.nso}", file=sys.stderr)
         return 2

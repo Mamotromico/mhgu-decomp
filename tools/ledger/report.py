@@ -53,7 +53,7 @@ import json
 import sys
 from pathlib import Path
 
-import complexity
+import refimage
 from ledgerlib import counted, decompiled, entry_key, read_entries
 
 REPO = Path(__file__).resolve().parents[2]
@@ -136,8 +136,8 @@ def verified_extents(entries: list[dict], text: bytes | None,
             if e["kind"] == "function":
                 if record is None or record[0] != "function":
                     raise ValueError("no function instruction extent in the inventory")
-                body = complexity.body_of(text, e["addr"], record[1])
-                extent = complexity.function_extent(body, partition)
+                body = refimage.body_of(text, e["addr"], record[1])
+                extent = refimage.function_extent(body, partition)
             else:
                 if record is not None:
                     if record[0] != "data":
@@ -163,7 +163,7 @@ def load_verified_extents(entries: list[dict], nso: Path, inventory_path: Path,
     inventory, gaps = read_extent_inputs(inventory_path, gaps_path)
     text = None
     if any(decompiled(e) and e["kind"] == "function" for e in entries):
-        text = complexity.load_text(nso)
+        text = refimage.load_text(nso)
         if text is None:
             raise ValueError(f"cannot read reference .text from {nso}")
     return verified_extents(entries, text, inventory, gaps)

@@ -75,7 +75,7 @@ DEFAULT_NSO = REPO / "baserom" / "main.nso"
 DEFAULT_CACHE_DIR = REPO / "baserom" / "work" / "bytegate" / "refcache"
 
 # The image base / loaded start of .text (docs/architecture.md -> memory map). Kept in
-# sync with complexity.BASE_ADDR; the NSO header's memory_offset for .text is 0.
+# sync with refimage.BASE_ADDR; the NSO header's memory_offset for .text is 0.
 TEXT_BLOCK = ".text"
 TEXT_START = 0x60000000
 

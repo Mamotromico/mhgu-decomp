@@ -25,7 +25,7 @@ The loop asserts the inventory instruction span extended through every reference
 word (``run.gate_body``). This tool derives the same extent from the reference bytes, so
 partition/padding differences are not false regressions and a matching prefix is never accepted.
 
-Reference bytes come straight from the NSO (``complexity.load_text``), written once
+Reference bytes come straight from the NSO (``refimage.load_text``), written once
 as a ``.text_<start>.bin`` and handed to the gate via ``--ref-bin`` — no Ghidra run
 per function.
 
@@ -70,7 +70,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tools" / "ledger"))
 sys.path.insert(0, str(REPO / "tools" / "loop"))
 
-import complexity
+import refimage
 from bundle import BundleError, parse_inventory, resolve_body
 from ledgerlib import read_entries
 
@@ -389,9 +389,9 @@ def body_for(entry: dict, sizes: dict[str, int], text: bytes | None,
     except BundleError:
         warnings.append(f"{entry['name']}: not in inventory; no gate extent")
         return None
-    raw = complexity.body_of(text, entry["addr"], body) if text is not None else None
+    raw = refimage.body_of(text, entry["addr"], body) if text is not None else None
     try:
-        return complexity.function_extent(raw, int(entry["size"]))
+        return refimage.function_extent(raw, int(entry["size"]))
     except ValueError as e:
         warnings.append(f"{entry['name']}: {e}; no gate extent")
         return None
@@ -401,7 +401,7 @@ def run(entries: list[dict], *, toolchain: Path, clang: str, src_root: Path,
         ledger: Path, nso: Path, build_config: Path, inventory: Path, work: Path,
         jobs: int = 1) -> list[dict]:
     """Re-gate ``entries``; returns results in input order regardless of job count."""
-    text = complexity.load_text(nso)
+    text = refimage.load_text(nso)
     if text is None:
         raise SetupError(f"cannot read reference .text from {nso} "
                          f"(needed to slice bodies and write --ref-bin)")

@@ -51,6 +51,7 @@ Getting the original bytes and link metadata out of the game's executable.
 | --- | --- | --- |
 | `nso_extract.py` | Decompresses an NSO's LZ4 sections. Pure Python. | Active |
 | `refcache.py` | Cached reference blocks for the gate, extracted directly from the NSO and keyed by its identity. `--check` verifies against the Ghidra dump. | Active |
+| `refimage.py` | Reads the reference `.text` from the NSO, slices one function's bytes, and computes its extent including its literal pool; detects import stubs. A library for the gate and ledger tools. | Active |
 | `gotmap.py` | Builds the GOT slot → symbol map and the import → PLT stub map from the executable's dynamic metadata. | Active |
 | `dump_blocks.sh`, `DumpMemoryBlocks.java` | Dumps the loader-built memory blocks through Ghidra. Fallback for blocks `refcache.py` does not cover. | Active |
 | nx2elf (submodule) | Converts the executable to ELF32 for viking and asm-differ. | Planned |
@@ -163,9 +164,6 @@ Tools revision):
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
-| `complexity.py` | Easy-first difficulty ranking of functions. | Under review |
-| `shapes.py`, `shape_report.py` | Normalised instruction-shape signatures and a histogram over pending functions. | Under review (templates) |
-| `templates.py` | Deterministic source templates for trivial shapes. | Retiring |
 | `disasm.py` | Decoded instruction pairs for model feedback. | Retiring |
 
 ## Tests
