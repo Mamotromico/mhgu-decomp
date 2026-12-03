@@ -26,7 +26,7 @@ DATA = BASE + 0x1000
 SYMTAB, STRTAB, HASH, REL = 0x1100, 0x1140, 0x1180, 0x1200
 
 # Functions in the fixture, and the only evidence that names each.
-ENTRY = TEXT + 0x000    # the module entry: b A
+ENTRY = TEXT + 0x000    # the module entry: b A; the header runs to TEXT + 0x20
 A = TEXT + 0x020        # .ARM.exidx
 B = TEXT + 0x040        # bl from A
 C = TEXT + 0x060        # R_ARM_RELATIVE; a jump table right after its dispatch
@@ -159,7 +159,7 @@ class CollectTests(unittest.TestCase):
     def test_every_start_and_its_evidence(self):
         got = {addr: fs.ordered(kinds) for addr, kinds in self.starts.items()}
         self.assertEqual(got, {
-            ENTRY: "entry", A: "exidx,tail", B: "bl", C: "reloc", D: "adr",
+            A: "exidx,entry", B: "bl", C: "reloc", D: "adr",
             I: "reloc", J: "bl", E: "tail", F: "bl", G: "export",
         })
 
@@ -170,6 +170,9 @@ class CollectTests(unittest.TestCase):
     def test_internal_branches_are_not_starts(self):
         self.assertNotIn(C + 0x38, self.starts)
         self.assertNotIn(I + 0x2C, self.starts)
+
+    def test_the_module_header_is_never_a_start(self):
+        self.assertFalse(any(addr < A for addr in self.starts))
 
     def test_plt_is_never_a_start(self):
         self.assertFalse(any(addr >= PLT for addr in self.starts))

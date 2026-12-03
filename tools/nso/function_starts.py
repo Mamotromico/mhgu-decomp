@@ -13,7 +13,9 @@ row per start with every kind of evidence that supports it:
 ``export``
     A function the module exports in ``.dynsym``.
 ``entry``
-    The module entry point (the start of ``.text``).
+    The target of the branch at the start of ``.text``, when there is one. In this
+    image the first word is zero: the module header (the ``MOD0`` offset and block)
+    holds no code, and no function starts before its end.
 ``bl``
     The target of a ``bl`` in code reached from another start.
 ``tail``
@@ -75,6 +77,10 @@ from gotmap import BASE, Image  # noqa: E402
 DEFAULT_NSO = REPO / "baserom" / "main.nso"
 DEFAULT_OUT = REPO / "baserom" / "work" / "starts" / "starts.tsv"
 
+# The MOD0 block: magic and six 32-bit offsets. It sits a word or two into ``.text``.
+MOD0_SIZE = 28
+MOD0_MAX_OFFSET = 0x10
+
 EVIDENCE = ("exidx", "reloc", "export", "entry", "bl", "tail", "adr")
 
 # The ARM PLT header (``str lr, [sp, #-4]!`` and four more words) precedes the stubs.
@@ -98,8 +104,9 @@ class StartsError(Exception):
 class Text:
     """``.text`` as words, with the range in which functions can start."""
 
-    def __init__(self, base: int, blob: bytes, code_end: int):
+    def __init__(self, base: int, blob: bytes, code_end: int, code_start: int | None = None):
         self.base = base
+        self.code_start = base if code_start is None else code_start
         self.end = base + len(blob)
         self.code_end = code_end
         self.words = struct.unpack(f"<{len(blob) // 4}I", blob[:len(blob) // 4 * 4])
@@ -108,8 +115,9 @@ class Text:
         return self.words[(addr - self.base) >> 2]
 
     def is_code(self, addr: int) -> bool:
-        """Whether ``addr`` can be a function start: aligned, in ``.text``, before the PLT."""
-        return self.base <= addr < self.code_end and not addr & 3
+        """Whether ``addr`` can be a function start: aligned, in ``.text`` after the module
+        header, before the PLT."""
+        return self.code_start <= addr < self.code_end and not addr & 3
 
     def readable(self, addr: int) -> bool:
         return self.base <= addr < self.end and not addr & 3
@@ -132,7 +140,25 @@ def text_of(image: Image) -> Text:
     if "text" not in image.sections:
         raise StartsError("image has no .text section")
     base, blob = image.sections["text"]
-    return Text(base, blob, plt_start(image))
+    return Text(base, blob, plt_start(image), header_end(image))
+
+
+def header_end(image: Image) -> int:
+    """The first address after the module header at the start of ``.text``: the entry
+    word, the ``MOD0`` offset and the ``MOD0`` block (magic and six offsets)."""
+    base = image.sections["text"][0]
+    mod0 = gotmap.mod0_address(image)
+    return mod0 + MOD0_SIZE if mod0 - base <= MOD0_MAX_OFFSET else base
+
+
+def entry_starts(text: Text) -> set[int]:
+    """The target of an unconditional ``b`` in the first word of ``.text``, if any."""
+    word = text.word(text.base)
+    if word & 0x0F000000 == 0x0A000000 and word >> 28 == 0xE:
+        target = _branch_target(text.base, word)
+        if text.is_code(target):
+            return {target}
+    return set()
 
 
 # --- static evidence ------------------------------------------------------------------
@@ -443,7 +469,7 @@ def collect(image: Image) -> tuple[dict[int, set[str]], dict]:
     add(exidx_starts(image, text), "exidx")
     add(relocation_starts(image, text, dynamic), "reloc")
     add(export_starts(text, symbols), "export")
-    add({text.base}, "entry")
+    add(entry_starts(text), "entry")
 
     stats = discover(text, starts)
     return starts, stats

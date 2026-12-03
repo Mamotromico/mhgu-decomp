@@ -39,6 +39,9 @@ game's executable
                          └──────────────────────────┴─► gen_ledger.py
 ```
 
+`gen_ledger.py` also takes each entry's origin from `classify.py` (symbol pipeline),
+which reads the starts, the inventory and the call graph.
+
 Every tool that reads the ledger does so through `ledgerlib.py`, the single source of
 the ledger schema and the shared predicates. `gen_compile_db.py` writes
 `compile_commands.json` for clangd and the gate.
@@ -147,6 +150,7 @@ architecture-independent.
 | `ExportVtableSlots.java` | Exports the slots of every exported vtable (`_ZTV`) with the current function names, for `vtable_names.py`. | Active |
 | `header_virtuals.py` | Names virtual functions from a library's headers by Itanium vtable order, where slot counts and known names agree (NintendoSDK-NEX). | Active |
 | `ExportMethodInputs.java`, `this_static.py` | Decide member or static for class methods the demangler left without `this`, from the registers each reads on entry; members get `this` through `ImportVirtualNames.java`. | Active |
+| `classify.py`, `lib_units.py` | Decide each function's and named data object's origin (`game`, `mt`, a library, `unknown`) from names, Odyssey's file list, library strings, link order and calls; list the origin boundaries for review. `gen_ledger.py` reads the result. | Active |
 
 ## Decompiling tool
 

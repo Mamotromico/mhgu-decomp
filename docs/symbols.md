@@ -284,6 +284,7 @@ data objects), 4,842 named functions in all.
 | `tools/symbols/header_virtuals.py --headers <dir> --ztv <tsv> --vtable-names <tsv> -o <tsv>` | `symbols/nex_virtuals_mhgu.tsv`: virtual methods named from a library's headers (NintendoSDK-NEX), in `vtable_names.py`'s format |
 | `tools/ghidra/ExportMethodInputs.java <out.tsv> [controls]` | `symbols/method_inputs_mhgu.tsv`: class methods without `this`, with their parameters and the registers and stack words the decompiler sees read on entry; `controls` lists const methods and free functions instead (`method_controls_mhgu.tsv`) (read-only) |
 | `tools/symbols/this_static.py --inputs <tsv> [--controls <tsv>] -o <tsv>` | `symbols/this_static_mhgu.tsv`: member, static or unknown per method with the reason; members as `named` rows for `ImportVirtualNames.java` |
+| `tools/symbols/classify.py [--holdout <frac>]` | `symbols/origin_mhgu.tsv`: origin, library unit and evidence per function start and named data object; `symbols/origin_mhgu.boundaries.tsv`: every change of origin in address order (see [Origin](#origin)). Reads `starts.tsv`, the inventory, `mhgu_merged.tsv`, `classes_mhgu.tsv`, `callgraph/mhgu-decomp/` and Odyssey's file list through `lib_units.py` |
 
 The Ghidra project for the donors is `baserom/ghidra/donors`, holding MHXX 1.0 seeded
 and auto-analysed (Decompiler Parameter ID off), and `/mhx_3ds/code.bin`: raw import
@@ -556,3 +557,53 @@ they add is checked against the binary before use.
   `f_<addr>`), 35 data addresses and many field offsets (`sGameControl +0x4c`: the
   area type). There are no symbol names to carry; it is a reference when decompiling
   the gameplay code it touches.
+
+## Origin
+
+`classify.py` decides each function's `origin` for the ledger (`game`, `mt`, a
+library id or `unknown`; see [architecture.md](architecture.md#origin)) and writes
+`symbols/origin_mhgu.tsv` (`addr origin unit evidence`). The steps are in the tool's
+docstring. In short: library names and Odyssey's file list (`lib_units.py`), then
+library marker strings, then link order, then calls. `mt` and `game` are told apart
+by link order alone, with names as seeds. Each row records its evidence.
+
+- **Link order.** `.text` holds game code, then the engine from `0x607aa1a8`
+  (`MtMemoryAllocator`), then game code again from `0x60cefe98` (`nEnemy`). After
+  the game come zlib (from about `0x6121b7d0`), NEX, Pia, the SDK allocator, a second
+  engine block from `0x613b3718` (`MtGeomAABB`, `nNX`), curl (from `0x613c3044`), then
+  NEX and Pia again.
+- **Header code goes with the object that emits it.** This follows Odyssey's file
+  list. Engine inline methods emitted in game objects are `game`. The 43 NEX and Pia
+  methods emitted in MtNet are `mt`. Template instantiations follow their address.
+- **Seeds** (`MT_SEEDS`, `GAME_SEEDS`) are curated name roots. A run of fewer than
+  100 seeds takes the layer around it. This absorbs header code and game classes
+  named like engine ones (`uMhFilter`, the Festa `cGUI*` classes).
+- **Calls** only move an origin change inward from each side; they never cross. Callers
+  count before callees, because code calls into lower layers: the game calls the
+  engine, and everything calls the libraries. So engine code that only the game calls
+  (the `MtMemoryAllocator::Initializer` table the game builds) can't take `game`.
+- **Results:**
+
+  | Origin | Functions |
+  | --- | --- |
+  | `game` | 46,772 |
+  | `mt` | 17,320 |
+  | `pia` | 3,860 |
+  | `nex` | 3,681 |
+  | `curl` | 363 |
+  | `zlib` | 29 |
+  | `nnsdk` | 7 |
+  | `rt` | 2 |
+  | `unknown` | 14 |
+
+  Of the named data objects and vtables, 308 are unknown, 155 of them nvn
+  procedure pointers.
+- **Review.** `symbols/origin_mhgu.boundaries.tsv` lists every change of origin in
+  address order, with the unknown functions between. Review it after changing a seed.
+- **Holdout.** `--holdout 0.2` hides a fifth of the name, string and region labels
+  and refills them from neighbours and calls: 100 % agree. That only shows the
+  regions are contiguous. It doesn't test the boundaries, which the listing is for.
+- **Lead, not taken.** A second MT Framework game on the Switch would show which
+  code is engine code by matching it: Mega Man 11 or Dragon's Dogma: Dark Arisen,
+  the closest in date. A 32-bit build with the same toolchain could be matched byte
+  for byte; a 64-bit one only by names, strings and call graph.

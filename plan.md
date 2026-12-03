@@ -90,6 +90,12 @@ One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
              > tested. Re-seeded (44 created, 34 split) and re-exported: functions
              > below the PLT equal `starts.tsv`. Leaf tail calls (no saved `lr`) stay
              > undetectable; sampled candidates were all internal.
+       - [x] Follow-up: the module header at `0x60000000` was taken as a start
+             (the boundary review under item 11 found it).
+             > **Done (2026-12-03):** no start before the end of the `MOD0` block;
+             > `entry` is now the target of a branch in the first word (none here).
+             > 72,048 starts. Ghidra still has `FUN_60000000`, so the inventory holds
+             > one function more than `starts.tsv` until it is removed by hand.
 10. [x] `ledgerlib.py`: the schema in [docs/ledger.md](docs/ledger.md).
         > **Done (2026-12-03):** rewritten on the 9-column schema (`addr kind name
         > name_src bind size class unit decompiled`; kinds `function data vtable
@@ -104,6 +110,8 @@ One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
         > `reconcile.py`, `gen_ledger.py`, `report.py` (and their tests).
 11. [ ] `gen_ledger.py`: rewrite on the collected starts, the inventory and the symbol
         pipeline's names and classes.
+    - [x] The origin classifier comes first (`classify.py`; see the symbol pipeline's
+          "Classify the ledger" item).
     - [ ] After the rebuild, run the ledger's readers against the new real ledger
           (`bytegate.py`, `revalidate.py`, then each tool as its item lands) to confirm
           they work; until then they are tested against fixtures only.
@@ -182,13 +190,29 @@ One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
 - [ ] Size embedded-class properties (type 1, 178 fields) from the embedded class's
       DTI, and the rarer geometry type codes
 - [ ] Emit the first type headers (`include/`) from the DTI class map
-- [ ] Classify the ledger (game / sdk / oss / unknown). 40,101 of 63,370 functions
+- [x] Classify the ledger (game / sdk / oss / unknown). 40,101 of 63,370 functions
       (15.3 MB) still have Ghidra's default name and 2,597 a `func_<addr>`
       placeholder: the classification shows how much of that is game code with no
       donor
       > **Decided (2026-12-03):** this sets the ledger's `origin` (see the Restart
       > note). Library units come from Odyssey's file list by name (`lib_units.py`),
       > spread by link order.
+
+      > **Done (2026-12-03):** `classify.py` and `lib_units.py`, see
+      > [docs/symbols.md](docs/symbols.md#origin). Of 72,048 starts: game 46,772, mt
+      > 17,320, pia 3,860, nex 3,681, curl 363, zlib 29, nnsdk 7, rt 2, unknown 14.
+      > 12 origin changes are listed for review.
+    - [x] Review `origin_mhgu.boundaries.tsv` by hand.
+          > **Done (2026-12-03):** all 12 changes checked (code, strings, calls,
+          > Odyssey's object order). It led to three classifier fixes (engine seeds
+          > `nLayout`, `rDLCPackage`, `cStateMachineBase`; zlib's error table as
+          > markers; a calls step that sweeps in from each side, callers before
+          > callees) and the item 9 header fix. Every classified function agrees
+          > with the review; 14 stay `unknown`.
+    - [ ] Review the seed lists (`MT_SEEDS`, `GAME_SEEDS`) root by root.
+    - [ ] Optional lead: dump a second MT Framework Switch game (Mega Man 11, Dragon's
+          Dogma: Dark Arisen; check it's 32-bit) and match its code to confirm what
+          is `mt`.
 - [x] MHXX 3DS cartridge extracted (`ctr_extract.py`): retail modules import
       anonymously, so it has no game names. Kept only as a possible armcc bridge
 

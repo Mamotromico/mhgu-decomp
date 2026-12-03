@@ -100,7 +100,7 @@ five kinds of evidence in the binary; no one of them is complete.
 | `R_ARM_RELATIVE` targets in `.text` | Every function whose address is stored in data: vtable slots, function-pointer tables | Functions only called or tail-called |
 | `bl` targets | Every directly called function | Functions only reached through pointers |
 | Tail-branch targets | Functions reached by a `b` from another function | Branches decoded from literal-pool words, unless the code is followed |
-| Exported `.dynsym` symbols and the entry point | The few functions the module exports | Everything else |
+| Exported `.dynsym` symbols | The few functions the module exports | Everything else |
 
 How they combine into the ledger's boundaries is in
 [ledger.md](ledger.md#function-boundaries).
@@ -108,18 +108,20 @@ How they combine into the ledger's boundaries is in
 ### Collected starts
 
 `tools/nso/function_starts.py` combines the evidence (its rules are in its
-docstring). On the current executable it finds 72,049 starts below the PLT:
+docstring). On the current executable it finds 72,048 starts below the PLT:
 
 | Evidence | Starts | Only this evidence |
 | --- | ---: | ---: |
 | `.ARM.exidx` | 49,215 | 12 |
-| Relocation targets | 42,979 | 16,525 |
+| Relocation targets | 42,978 | 16,525 |
 | Exports | 17 | 3 |
-| Entry point | 1 | 0 |
 | `bl` targets | 22,630 | 3,840 |
 | Tail-branch targets | 11,187 | 1,488 |
 | Computed addresses | 44 | 6 |
 
+- The module header at the start of `.text` (a zero word, the `MOD0` offset, then the
+  `MOD0` block, `0x60000000`–`0x60000024`) holds no code. No start lies before its end,
+  and there is no entry branch: `_init` is the first function.
 - All 6,020 jump tables reached in the code resolve.
 - Every function of the seeded donor analysis (`donors:/mhgu/main.nso`, 70,624 below
   the PLT) is among the starts. The 1,425 further starts each follow a literal-pool
@@ -158,7 +160,8 @@ tables.
 The executable is position-independent, so every code address stored in data carries
 an `R_ARM_RELATIVE` relocation in `.rel.dyn`; its target is the word's in-place value.
 This list is exact. All 42,979 distinct targets in `.text` are 4-byte aligned and
-referenced from `.data`. Of them, 13,828 are starts that neither `.ARM.exidx` nor
+referenced from `.data`. One is the start of `.text` itself, a pointer to the module
+header; the other 42,978 are function starts. Of them, 13,828 are starts that neither `.ARM.exidx` nor
 Ghidra's analysis reports: mostly tiny virtual functions such as one-instruction
 `b target` thunks, empty `bx lr` bodies and `return constant;` methods.
 
@@ -305,3 +308,8 @@ facts:
 - the NEX assert paths
 - `__LINE__`-carrying call sites and their address ranges
 - imported symbol names
+- the link order: each library and each layer of Capcom's code is one or two
+  contiguous blocks (see [symbols.md](symbols.md#origin))
+- static initializers, which end their object's code. 1,430 of them share one shape:
+  three calls to the import named `nn::ldn::MakeIpv4Address`, filling a header's
+  namespace-scope constants. They mark object boundaries for assigning units.
