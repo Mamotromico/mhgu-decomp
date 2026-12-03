@@ -303,7 +303,8 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     toolchain["clang"] = clang
     version = clang_version(clang)
-    ctx = bytegate.GateContext(read_entries(args.ledger), text, args.nso, args.stub_cache,
+    entries = read_entries(args.ledger, columns=bytegate.GATE_COLUMNS)
+    ctx = bytegate.GateContext(entries, text, args.nso, args.stub_cache,
                                bytegate.inventory_spans(args.inventory))
 
     print(f"revalidate: {len(files)} source file(s)")

@@ -79,7 +79,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ledgerlib import read_entries
+from ledgerlib import ADDRESSED_KINDS, read_entries
 import disasm
 import gotmap
 import refcache
@@ -90,6 +90,11 @@ DEFAULT_LEDGER = REPO / "config" / "main" / "ledger.tsv"
 DEFAULT_INVENTORY = REPO / "baserom" / "work" / "inventory" / "inventory.tsv"
 DEFAULT_TOOLCHAIN = REPO / "config" / "toolchain.json"
 DEFAULT_BUILD_CONFIG = REPO / "config" / "build.json"
+
+# The only ledger columns the gate reads.
+GATE_COLUMNS = ("addr", "kind", "name", "size")
+# Addressed entries that are objects rather than code.
+OBJECT_KINDS = tuple(k for k in ADDRESSED_KINDS if k != "function")
 DEFAULT_STUB_CACHE = gotmap.DEFAULT_CACHE
 
 # The comparison-rule version, echoed into every ``--report`` so a stored result can say
@@ -397,8 +402,9 @@ def pool_slots(entries: list[dict], payload: dict) -> dict[str, int]:
     Two sources, because the image has two kinds of slot: an **import** is named by the
     dynamic relocation that fills it, while an **internal** object is resolved by the static
     link and is therefore named by nothing — but its slot *holds its address*, so the address
-    names it as ``D_<addr>``. The ledger defines which addresses are data, so only those are
-    offered; anything else stays unresolvable and fails closed.
+    names it as ``D_<addr>``. The ledger defines which addresses are objects (``data``,
+    ``vtable``, ``typeinfo``), so only those are offered; anything else stays unresolvable
+    and fails closed.
     """
     out: dict[str, int] = {}
     named: set[int] = set()
@@ -408,7 +414,7 @@ def pool_slots(entries: list[dict], payload: dict) -> dict[str, int]:
         if info.get("symbol"):
             out[info["symbol"]] = slot
     blocks = sorted((int(e["addr"], 16), int(e["addr"], 16) + int(e["size"]))
-                    for e in entries if e["kind"] == "data" and e["addr"])
+                    for e in entries if e["kind"] in OBJECT_KINDS and e["addr"])
     starts = [lo for lo, _hi in blocks]
     for slot_hex, value in payload.get("values", {}).items():
         slot = int(slot_hex, 16)
@@ -745,7 +751,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     addr = raw_addr.lower().removeprefix("0x").zfill(8)
 
-    entries = read_entries(args.ledger)
+    entries = read_entries(args.ledger, columns=GATE_COLUMNS)
     entry = next((e for e in entries if e["addr"] == addr), None)
     if entry is None:
         print(f"error: no ledger entry at {addr}", file=sys.stderr)

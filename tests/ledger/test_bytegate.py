@@ -445,6 +445,10 @@ class PoolSlotsTests(unittest.TestCase):
     def test_an_internal_slot_is_named_by_the_address_it_holds(self):
         self.assertEqual(pool_slots(self.ENTRIES, self.PAYLOAD)["D_6172f004"], 0x61838010)
 
+    def test_vtable_and_typeinfo_entries_are_objects_too(self):
+        entries = [{"kind": "vtable", "addr": "6172f000", "size": "16"}]
+        self.assertEqual(pool_slots(entries, self.PAYLOAD)["D_6172f004"], 0x61838010)
+
     def test_an_address_outside_any_data_entry_is_not_named(self):
         self.assertNotIn("D_99999999", pool_slots(self.ENTRIES, self.PAYLOAD))
 

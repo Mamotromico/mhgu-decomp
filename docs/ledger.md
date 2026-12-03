@@ -44,7 +44,8 @@ addr      kind      name           name_src   bind    size  class  unit         
           external  _ZN2nn2os…     binary     GLOBAL        sdk                   false
 ```
 
-An entry's block follows from its address and the block table; it is not stored.
+An entry's block follows from its address and the block table (the inventory's
+`inventory.blocks.tsv`, see [binary.md](binary.md#memory-map)); it is not stored.
 
 ### Kinds
 
@@ -304,15 +305,18 @@ record per line.**
 
 ## Progress
 
-Progress is reported over game-classified code:
+Progress is reported over game-classified code. The denominator is every `game`
+entry with bytes, of any kind except `external`; `sdk`, `oss` and `unknown` entries
+stay out until classified as game. An alias or zero-size entry counts in neither the
+numerator nor the denominator. Functions are the headline; all counted kinds are
+reported alongside.
 
-- **decompiled:** functions in `src/`, which passed the gate, the rule checker and
-  human review. This is the headline figure.
+- **decompiled:** entries in `src/`, which passed the gate, the rule checker and
+  human review: the ledger's `decompiled` column, which `validate.py` checks against
+  `src/`.
 - **linked:** decompiled functions that viking `check` verifies in the linked build.
-  Every linked function is also decompiled.
+  Every linked function is also decompiled. Not stored; recomputed by the check.
 
-Both are reported as function counts and as bytes (verified extents). Neither is
-stored in the ledger: both are recomputed from `src/` and the checks.
-
-Externals and non-game code are outside the denominator. An alias or zero-size entry
-counts in neither the numerator nor the denominator.
+Both are reported as counts and as bytes (verified extents; partition sizes until the
+extents are computed). `ledgerlib.py` holds the predicates (`counted`, `decompiled`,
+`progress`).

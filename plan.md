@@ -86,9 +86,23 @@ One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
              > tested. Re-seeded (44 created, 34 split) and re-exported: functions
              > below the PLT equal `starts.tsv`. Leaf tail calls (no saved `lr`) stay
              > undetectable; sampled candidates were all internal.
-10. [ ] `ledgerlib.py`: the schema in [docs/ledger.md](docs/ledger.md).
+10. [x] `ledgerlib.py`: the schema in [docs/ledger.md](docs/ledger.md).
+        > **Done (2026-12-03):** rewritten on the 9-column schema (`addr kind name
+        > name_src bind size class unit decompiled`; kinds `function data vtable
+        > typeinfo external`). Reader checks the header (all columns, or the ones a
+        > caller names); canonical writer; single-line editor keyed by `addr` or an
+        > external's name; placeholder names; units; block table read from
+        > `inventory.blocks.tsv`; progress counts `game` entries of any kind but
+        > `external`, `unknown` excluded. Reviewed users updated: `bytegate.py` and
+        > `revalidate.py` read only `addr kind name size` (so they read both ledgers),
+        > and GOT-slot naming takes `vtable`/`typeinfo` entries as objects. Not yet
+        > reviewed, left alone and now failing to import: `validate.py`,
+        > `reconcile.py`, `gen_ledger.py`, `report.py` (and their tests).
 11. [ ] `gen_ledger.py`: rewrite on the collected starts, the inventory and the symbol
         pipeline's names and classes.
+    - [ ] After the rebuild, run the ledger's readers against the new real ledger
+          (`bytegate.py`, `revalidate.py`, then each tool as its item lands) to confirm
+          they work; until then they are tested against fixtures only.
 12. [ ] `validate.py`: the documented invariants; `wip/` header checks later.
 13. [ ] `reconcile.py`, `config/main/ledger.overrides.tsv`. `fragments.py` deleted:
         function-start collection (item 9) should get the starts right at the source.

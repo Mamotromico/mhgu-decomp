@@ -72,7 +72,7 @@ Creating, correcting, checking and reporting the ledger. See [ledger.md](ledger.
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
-| `ledgerlib.py` | Ledger schema, reader and shared predicates. | Active |
+| `ledgerlib.py` | The ledger schema and its domains, reader, canonical writer and single-line editor, placeholder names, units, the block table (from `inventory.blocks.tsv`) and the progress predicates. | Active |
 | `gen_ledger.py` | Generates the ledger from the collected function starts and the inventory export, and accounts for every `.text` byte. | Active; rewritten in the restart |
 | `validate.py` | Checks the ledger's invariants. | Active; `wip/` header checks planned |
 | `report.py` | Exports the ledger as objdiff Report v2 JSON. | Active; moves to the new ledger schema |

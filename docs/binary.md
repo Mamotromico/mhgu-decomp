@@ -53,16 +53,28 @@ feature set it implies is covered in [compiler.md](compiler.md).
 
 ## Memory map
 
+The executable has three segments (`.text`, `.rodata`, `.data`) and `.bss`. Ghidra's
+Switch loader splits the read-only and data segments into blocks at the dynamic
+table's entries; the inventory exports that block table (`inventory.blocks.tsv`), and
+the ledger reads it. Content blocks, the game image the ledger partitions (end
+exclusive):
+
 | Block | Start | End |
 | --- | --- | --- |
 | `.text` | `0x60000000` | `0x613f1dec` |
 | `.rodata` | `0x613f2000` | `0x613f206c` |
 | `.rodata.1` | `0x61550ccb` | `0x6172e6fa` |
 | `.data` | `0x6172f000` | `0x61837f28` |
-| `bss` | `0x6184b000` | `0x62146788` |
+| `.data.1` | `0x61837fd8` | `0x61838000` |
+| `.bss` | `0x6184b000` | `0x62146788` |
 
-The loader also builds the ELF dynamic-linking metadata: `.rel.dyn`, `.rel.plt`,
-`.init_array`, and a GOT from `0x61838ae8` to `0x61848900`.
+Ghidra's `.text` block is one byte longer than the segment (to `0x613f1ded`); the
+ledger's `.text` partition ends at the PLT, so the byte is never an entry.
+
+Metadata blocks, the dynamic-linking structures, sit between them: `.rel.dyn`,
+`.rel.plt`, `.hash`, `.gnu.hash`, `.dynsym` and `.dynstr` in the read-only segment;
+`.dynamic`, `.got.plt`, `.got` (`0x61838ae8` to `0x61848900`) and `.init_array` in the
+data segment.
 
 ### ELF view (nx2elf)
 
