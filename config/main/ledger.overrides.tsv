@@ -9,7 +9,7 @@ module	block	start	end	cuts
 # cuts is strictly increasing, all within [start, end), and cuts[0] == start. A cut whose
 # address already exists keeps that row (and its status); a new cut is generated as
 # func_<addr>/D_<addr>. See the module docstring in tools/ledger/reconcile.py for the full
-# contract, and tools/ledger/fragments.py to find candidate regions.
+# contract.
 #
 # This file is empty (no active override) until a real region is traced and reviewed.
 # Do NOT add one speculatively: a boundary change reshapes the denominator and orphans any

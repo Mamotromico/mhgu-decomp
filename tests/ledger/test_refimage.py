@@ -12,7 +12,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "ledger"))
 
-from refimage import BASE_ADDR, body_of, function_extent, is_veneer, literal_pool_targets  # noqa: E402
+from refimage import BASE_ADDR, body_of, function_extent, literal_pool_targets  # noqa: E402
 
 
 def word(value: int) -> bytes:
@@ -78,23 +78,6 @@ class FunctionExtentTests(unittest.TestCase):
     def test_pool_word_outside_partition_fails_closed(self):
         with self.assertRaisesRegex(ValueError, "literal load"):
             function_extent(word(0xE59F0010), 24)
-
-
-class IsVeneerTests(unittest.TestCase):
-    def test_the_documented_stub_is_a_veneer(self):
-        self.assertTrue(is_veneer(word(0xE28FC604) + word(0xE28CCA47) + word(0xE5BCF05C)))
-
-    def test_the_varying_parts_of_the_stub_are_free(self):
-        # A different page delta and GOT slot still decode as a veneer.
-        self.assertTrue(is_veneer(word(0xE28FC604) + word(0xE28CCA46) + word(0xE5BCFD64)))
-
-    def test_a_near_miss_encoding_is_not_a_veneer(self):
-        # `ldr pc,[r12,#imm]` without writeback is an ordinary jump, not a veneer.
-        self.assertFalse(is_veneer(word(0xE28FC604) + word(0xE28CCA47) + word(0xE59CF05C)))
-
-    def test_a_short_body_is_not_a_veneer(self):
-        self.assertFalse(is_veneer(word(0xE28FC604) + word(0xE28CCA47)))
-        self.assertFalse(is_veneer(None))
 
 
 if __name__ == "__main__":

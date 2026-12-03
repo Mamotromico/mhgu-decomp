@@ -6,7 +6,6 @@ bytes and returns values. The target runs in ARM state (A32); Thumb is not handl
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -17,21 +16,16 @@ BASE_ADDR = 0x60000000
 
 
 def load_text(nso) -> bytes | None:
-    """The decompressed reference ``.text`` for ``nso``, or ``None`` if it cannot be read.
+    """The reference ``.text`` for ``nso``, or ``None`` if it cannot be read.
 
-    Reads the NSO with pure-Python LZ4 (``tools/nso/nso_extract.py``, no Ghidra). It never
-    raises: a missing or malformed image yields ``None``. These are exactly the bytes the gate
-    compares against:
-    the image's ``.text`` carries no relocations of its own (they all land in ``.data``/``.got``).
+    Served from the gate's cache (``refcache.py``), which extracts it from the NSO on first
+    use, so every tool reads the same bytes the gate compares against. It never raises: a
+    missing or malformed image yields ``None``.
     """
+    import refcache
     try:
-        sys.path.insert(0, str(REPO / "tools" / "nso"))
-        import nso_extract
-    except ImportError:
-        return None
-    try:
-        return nso_extract.extract(Path(nso))["data"]["text"]
-    except (nso_extract.NsoError, OSError, KeyError):
+        return refcache.load_or_build(Path(nso)).read_bytes()
+    except (refcache.RefError, OSError):
         return None
 
 
@@ -91,31 +85,3 @@ def function_extent(body: bytes | None, partition: int) -> int:
                 f"0..0x{partition:x} function partition")
         extent = max(extent, target + 4)
     return extent
-
-
-def is_veneer(body: bytes | None) -> bool:
-    """Whether a body is a linker-generated GOT import veneer, not compilable C.
-
-    The stub band at the end of ``.text`` (``0x613f18xx``–``0x613f1dxx``) is made of 12-byte
-    thunks that load ``pc`` from a ``.got.plt`` slot::
-
-        add  r12, pc, #0x400000   ; 4 MB page step (encoded imm8=4, rot=6)
-        add  r12, r12, #imm       ; rotated immediate: the page offset
-        ldr  pc, [r12, #imm]!     ; pre-indexed GOT load straight into pc
-
-    The linker emits these; no C source produces them, so they can never byte-match and must
-    never be decompiled. Detected byte-exactly (all three words masked), not heuristically.
-
-    They are not ledger entries (``docs/binary.md`` -> *Import stubs*).
-    """
-    if body is None or len(body) != 12:
-        return False
-    w0 = int.from_bytes(body[0:4], "little")
-    w1 = int.from_bytes(body[4:8], "little")
-    w2 = int.from_bytes(body[8:12], "little")
-    return (
-        (w0 & 0x0FFFFFFF) == 0x028FC604            # add r12, pc, #0x400000
-        and (w1 & 0x0FFF0000) == 0x028C0000         # add r12, r12, #imm
-        and (w2 & 0x0FFF0000) == 0x05BC0000         # ldr pc, [r12, #imm]!
-        and ((w2 >> 12) & 0xF) == 15                # destination register is pc
-    )

@@ -16,6 +16,11 @@ only what is not done or not decided yet.
       added pins and the submodules.
 - [ ] Symbol and data-model groundwork, in parallel with the viking fork.
 - [ ] Redo the decompilation from scratch under the new rules.
+- [ ] Write `CONTRIBUTING.md` (PR flow, claims, review, licensing): `AGENTS.md` and
+      `docs/workflow.md` link to it, and it does not exist.
+- [ ] README.md (human-written) is stale: it links the deleted
+      `docs/compiler-identification.md` (now `docs/compiler.md`) and still describes the
+      near-miss bank and templates.
 
 ## Tools revision
 
@@ -34,14 +39,30 @@ delete with a reason, fix what depends on it, update its tests and
        report existed only to choose templates.
 4. [x] `complexity.py`: deleted. Its easy-first ranking served only the old loop; the
        decompiling tool picks its own queue order. The image helpers its users needed
-       (`load_text`, `body_of`, `function_extent`, `is_veneer`) moved to `refimage.py`.
-5. [ ] `AnnotateFunctions.java`, `DisasmFunctions.java`: context export for the model.
-6. [ ] The gate: `bytegate.py`, `disasm.py` (marked retiring, but `bytegate.py` uses
-       it), `refcache.py`, `gotmap.py`, `dump_blocks.sh`, `DumpMemoryBlocks.java`.
-7. [ ] `revalidate.py` and `config/main/revalidate-known-residuals.tsv`; imports the
-       loop's `bundle`.
-8. [ ] `importstub.py` (stubs are linker output); used by `gen_ledger.py` and
-       `ledgerlib.py`; `refimage.is_veneer` exists for it.
+       (`load_text`, `body_of`, `function_extent`) moved to `refimage.py`.
+5. [x] `AnnotateFunctions.java`, `DisasmFunctions.java`: deleted. The first fed the old
+       loop's context bundles; the second read idioms before the project was analysed.
+       The decompiling tool can disassemble with capstone from `refimage.py` bytes and
+       ledger names, without starting Ghidra for each function.
+6. [ ] The gate (partly done). Kept: `bytegate.py`, `gotmap.py`, `refcache.py` (now the one source of
+       the reference `.text`; `refimage.load_text` reads through it) and `disasm.py` (the
+       decoded diff in mismatch reports). Deleted: `dump_blocks.sh` and
+       `DumpMemoryBlocks.java`, the Ghidra fallback and `refcache --check`: the gate only
+       reads `.text`, which equals the NSO slice.
+       Still open: the `bytegate.py` interface, after `ledgerlib.py` (item 10). Take the
+       source file (`wip/<module>/func_<addr>.cpp` or `src/`) instead of
+       `src/<module>/<group>.cpp`; drop `--update` and the `verify`/`gate` columns
+       (verdicts are recomputed, never stored); take the extent from
+       `refimage.function_extent` and the inventory instead of requiring `--body`.
+       `linkcheck.py` uses its ELF and relocation helpers.
+7. [ ] `revalidate.py` and `config/main/revalidate-known-residuals.tsv` (next). Kept for
+       now: re-gating matched functions also catches header changes that alter their
+       bytes. It imports the deleted `bundle` (`parse_inventory`, `resolve_body`,
+       `BundleError`), so `tests/ledger/test_revalidate.py` is the one failing test
+       (24/25 pass). Its residuals file refers to the old corpus, which is gone.
+8. [x] `importstub.py`: deleted. Import stubs are linker output and not ledger entries
+       in the new schema; `gotmap.py` gives the import → stub map. `gen_ledger.py` and
+       `ledgerlib.py` still mention the `import-stub` kind until their rewrite.
 9. [ ] Function-start collection (planned): `.ARM.exidx`, relocations, branch
        targets; `SeedFunctionStarts.java` wired into `inventory.sh`; review
        `InventoryExport.java`.
@@ -49,8 +70,10 @@ delete with a reason, fix what depends on it, update its tests and
 11. [ ] `gen_ledger.py`: rewrite on the collected starts, the inventory and the symbol
         pipeline's names and classes.
 12. [ ] `validate.py`: the documented invariants; `wip/` header checks later.
-13. [ ] `reconcile.py`, `fragments.py`, `config/main/ledger.overrides.tsv`.
-14. [ ] Progress: `report.py`, `linkcheck.py`.
+13. [ ] `reconcile.py`, `config/main/ledger.overrides.tsv`. `fragments.py` deleted:
+        function-start collection (item 9) should get the starts right at the source.
+14. [ ] Progress: `report.py` (kept: the objdiff report format outlives decomp.dev; moves
+        to the new schema's `decompiled` column), `linkcheck.py`.
 15. [ ] Build inputs: `gen_compile_db.py`, `seed_externals.py`.
 16. [ ] `run_tests.py` and a last pass over [docs/tools.md](docs/tools.md).
 

@@ -208,7 +208,9 @@ no symbol. Neither fills a GOT slot.
 
 ### Address references in code
 
-`.text` carries no relocations of its own. Code reaches global data through literal-pool
+`.text` carries no relocations of its own, so the NSO's decompressed `.text` is
+byte-identical to the loaded block (checked against a Ghidra memory dump; the loader
+only pads the block end) and the gate reads its reference straight from the NSO. Code reaches global data through literal-pool
 words holding PC-relative GOT offsets (`R_ARM_GOT_PREL`): the linked word is
 `GOT(symbol) + addend − P`, where the addend is the word's in-place value. Verifying
 such a word therefore needs the slot → symbol map. An internal slot is named by the

@@ -1,11 +1,11 @@
-"""Decode A32 machine-code bytes for gate reports (PLAN.MD 3.1, aligned feedback).
+"""Decode A32 machine-code bytes for gate reports.
 
 The byte gate compares bytes; this decodes the *compared* bytes — both the patched candidate
-and the reference extent — so a retry/repair prompt can show the model's own instruction
-next to the original's instead of raw hex words it cannot read.
+and the reference extent — so a mismatch report shows each differing instruction next to the
+original's instead of raw hex words, for a person or a model.
 
 Decoder: devkitARM ``arm-none-eabi-objdump`` (GNU binutils 2.42) in raw-binary mode, with
-``-M reg-names-std`` so register names match the bundle's ``r0``-``r15`` convention. That
+``-M reg-names-std`` so register names are ``r0``-``r15``. That
 build decodes the ARMv8-A FP/NEON encodings this image contains (``vselgt.f32`` and friends),
 which the pinned ``llvm-objdump`` cannot: it byte-shifts ARM streams (see AGENTS.md). Ubuntu's
 host objdump has no ARM target at all.
@@ -41,7 +41,7 @@ BRANCH_LIST_LIMIT = 12
 
 
 def find_objdump() -> str | None:
-    """The devkitARM objdump on ``PATH``, or ``None`` (the loop then falls back)."""
+    """The devkitARM objdump on ``PATH``, or ``None`` (reports then omit the decode)."""
     return shutil.which(OBJDUMP)
 
 

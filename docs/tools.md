@@ -43,29 +43,25 @@ Every tool that reads the ledger does so through `ledgerlib.py`, the single sour
 the ledger schema and the shared predicates. `gen_compile_db.py` writes
 `compile_commands.json` for clangd and the gate.
 
-## Reference extraction — `tools/nso/`, `tools/ledger/`, `tools/ghidra/`
+## Reference extraction — `tools/nso/`, `tools/ledger/`
 
 Getting the original bytes and link metadata out of the game's executable.
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
 | `nso_extract.py` | Decompresses an NSO's LZ4 sections. Pure Python. | Active |
-| `refcache.py` | Cached reference blocks for the gate, extracted directly from the NSO and keyed by its identity. `--check` verifies against the Ghidra dump. | Active |
-| `refimage.py` | Reads the reference `.text` from the NSO, slices one function's bytes, and computes its extent including its literal pool; detects import stubs. A library for the gate and ledger tools. | Active |
+| `refcache.py` | The cached reference `.text` for the gate, extracted directly from the NSO and keyed by its identity. | Active |
+| `refimage.py` | Reads the reference `.text` (through `refcache.py`), slices one function's bytes, and computes its extent including its literal pool. A library for the gate and ledger tools. | Active |
 | `gotmap.py` | Builds the GOT slot → symbol map and the import → PLT stub map from the executable's dynamic metadata. | Active |
-| `dump_blocks.sh`, `DumpMemoryBlocks.java` | Dumps the loader-built memory blocks through Ghidra. Fallback for blocks `refcache.py` does not cover. | Active |
 | nx2elf (submodule) | Converts the executable to ELF32 for viking and asm-differ. | Planned |
 | Function-start collection | Collects function starts from `.ARM.exidx`, `R_ARM_RELATIVE` targets, `bl` targets and tail branches (see [ledger.md](ledger.md#function-boundaries)). | Planned |
 
-## Analysis — `tools/ghidra/`, `tools/nso/`, `.devcontainer/scripts/`
+## Analysis — `tools/ghidra/`, `tools/nso/`
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
-| `ghidra-headless.sh` | Wrapper around Ghidra's `analyzeHeadless`. | Active |
 | `ghidra-gui.sh` | Launches the Ghidra GUI (noVNC or X11). For humans. | Active |
 | `inventory.sh`, `InventoryExport.java` | Full auto-analysis, then a deterministic TSV export of functions, data, gaps, externals and blocks. Seeds the ledger. | Active; to be seeded with the collected function starts before analysis |
-| `AnnotateFunctions.java` | Machine-readable, annotated disassembly of address ranges. | Under review (model loop) |
-| `DisasmFunctions.java` | Plain-text disassembly of a few functions, for reading. | Active |
 | `text_align.py` | Aligns two mostly identical binaries shifted by insertions. | Active |
 | `compare_sections.py` | Summarises the byte-level difference between two sections. | Active |
 
@@ -78,16 +74,15 @@ Creating, correcting, checking and reporting the ledger. See [ledger.md](ledger.
 | `ledgerlib.py` | Ledger schema, reader and shared predicates. | Active |
 | `gen_ledger.py` | Generates the ledger from the collected function starts and the inventory export, and accounts for every `.text` byte. | Active; rewritten in the restart |
 | `validate.py` | Checks the ledger's invariants. | Active; `wip/` header checks planned |
-| `importstub.py` | Derives import-stub bytes from the GOT map and records the stub rows. | Retiring (stubs are linker output) |
-| `report.py` | Exports the ledger as objdiff Report v2 JSON. | Under review (progress reporting) |
+| `report.py` | Exports the ledger as objdiff Report v2 JSON. | Active; moves to the new ledger schema |
 | `reconcile.py` | Applies reviewed boundary corrections to the ledger. | Under review (ledger rebuild) |
-| `fragments.py` | Advisory lint for entries that look like fragments of a larger function. | Under review (ledger rebuild) |
 
 ## Verification — `tools/ledger/`, `tools/build/`
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
-| `bytegate.py` | Per-function byte gate: compiles one translation unit, resolves relocations, byte-diffs against the reference. The authority for every attempt. | Active |
+| `bytegate.py` | Per-function byte gate: compiles one translation unit, resolves relocations, byte-diffs against the reference. The authority for every attempt. | Active; interface moves to the new ledger and `wip/` |
+| `disasm.py` | Decodes the differing instructions of a gate mismatch with devkitARM's objdump, for the report. | Active |
 | `revalidate.py` | Re-gates every decompiled function under a given compiler profile and reports any that stop matching. The gate for a pin change. | Active |
 | `linkcheck.py` | Assembles the reconstructed image by byte substitution and compares it to the original. | Under review (viking) |
 | viking fork | Post-link, symbol-aware check; progress; diffs through asm-differ. | Planned |
@@ -153,18 +148,12 @@ architecture-independent.
 | `header_virtuals.py` | Names virtual functions from a library's headers by Itanium vtable order, where slot counts and known names agree (NintendoSDK-NEX). | Active |
 | `ExportMethodInputs.java`, `this_static.py` | Decide member or static for class methods the demangler left without `this`, from the registers each reads on entry; members get `this` through `ImportVirtualNames.java`. | Active |
 
-## Model loop
+## Decompiling tool
 
 The old loop (`tools/loop/`: driver, model client, context bundles, work list,
-attempt log, near-miss bank, repair, benchmarks) was removed in the restart. It will
-be rebuilt as one tool, ideally visual, that serves both model runs and manual
-decompiling (see [workflow.md](workflow.md)).
-These `tools/ledger/` tools served it and are reviewed one by one (see the plan's
-Tools revision):
-
-| Tool | Purpose | Status |
-| --- | --- | --- |
-| `disasm.py` | Decoded instruction pairs for model feedback. | Retiring |
+attempt log, near-miss bank, repair, benchmarks) was removed in the restart, with the
+tools that served only it. It will be rebuilt as one tool, ideally visual, that serves
+both model runs and manual decompiling (see [workflow.md](workflow.md)).
 
 ## Tests
 

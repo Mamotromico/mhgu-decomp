@@ -191,20 +191,6 @@ class RefreshTests(RefcacheTestCase):
         self.assertEqual(rebuilt.read_bytes(), TEXT2)
 
 
-class BlockScopeTests(RefcacheTestCase):
-    def test_text_is_served_from_the_cache(self):
-        nso = self.make_nso()
-        path = refcache.ref_bin_for_block(nso, ".text", self.cache)
-        self.assertEqual(path, self.cache / refcache.BIN_NAME)
-        self.assertEqual(path.read_bytes(), TEXT)
-
-    def test_other_blocks_are_not_served(self):
-        # The Ghidra blocks are loader segments, not byte-equal NSO slices — the
-        # caller must take the dump path for them (bytegate's fallback).
-        for block in (".data", ".rodata.1", ".got"):
-            self.assertIsNone(
-                refcache.ref_bin_for_block(self.make_nso(), block, self.cache))
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
