@@ -83,7 +83,7 @@ Creating, correcting, checking and reporting the ledger. See [ledger.md](ledger.
 | --- | --- | --- |
 | `bytegate.py` | Per-function byte gate: `bytegate.py SOURCE [ADDR]` compiles one file (a `wip/` file names its address), resolves relocations, and byte-diffs the function's verified extent (inventory span plus pool words) against the reference. Prints the verdict and never stores it; `--report` writes JSON. The only authority on a match. | Active |
 | `disasm.py` | Decodes the differing instructions of a gate mismatch with devkitARM's objdump, for the report. | Active |
-| `revalidate.py` | Re-gates every decompiled function under a given compiler profile and reports any that stop matching. The gate for a pin change. | Active |
+| `revalidate.py` | Re-gates every function in `src/` (or given paths): compiles each file once and gates every function it defines, through the gate's own code. Any mismatch, compile error or function missing from the ledger fails. Run after header changes and for a pin change (`--toolchain`, `--clang`). | Interim; merges into `linkcheck.py` (plan item 14) |
 | `linkcheck.py` | Assembles the reconstructed image by byte substitution and compares it to the original. | Under review (viking) |
 | viking fork | Post-link, symbol-aware check; progress; diffs through asm-differ. | Planned |
 | Rule checker | Hard-rule checks on the LLVM 20 AST tooling. | Planned |

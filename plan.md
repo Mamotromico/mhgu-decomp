@@ -24,9 +24,7 @@ only what is not done or not decided yet.
 
 ## Tools revision
 
-One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
-delete with a reason, fix what depends on it, update its tests and
-[docs/tools.md](docs/tools.md).
+One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or delete with a reason and report back to the user. After user confirmation on the course of action, fix what depends on it, update its tests and [docs/tools.md](docs/tools.md).
 
 1. [x] Remove the model loop (`tools/loop/`, `tests/loop/`, `config/model.json`) and the
        empty `tools/forge/`. It comes back as a new tool, ideally visual, for both
@@ -54,13 +52,13 @@ delete with a reason, fix what depends on it, update its tests and
        extent from the inventory span through `refimage.function_extent` (`--body`
        overrides), and no longer writes the ledger (`--update` and the `gate` provenance
        removed). `linkcheck.py` still uses its ELF and relocation helpers unchanged.
-7. [ ] `revalidate.py` and `config/main/revalidate-known-residuals.tsv` (next). Kept for
-       now: re-gating matched functions also catches header changes that alter their
-       bytes. It imports the deleted `bundle` (`parse_inventory`, `resolve_body`,
-       `BundleError`), so `tests/ledger/test_revalidate.py` is the one failing test
-       (24/25 pass). It only used them to compute `--body`, which the gate now derives
-       itself; it also still calls the gate's old `module addr` interface. Its residuals
-       file refers to the old corpus, which is gone.
+7. [x] `revalidate.py`: rewritten. It walks `src/` (or given paths), compiles each file
+       once and gates every function the object defines against the ledger entry of the
+       same name, in-process through the gate's `compile_source` / `gate_function` /
+       `GateContext`. A function missing from the ledger or a compile error fails.
+       `config/main/revalidate-known-residuals.tsv` deleted: `src/` holds only matching
+       code, so there is no residual to accept. Interim: it overlaps `linkcheck.py`
+       (same compile and relocation resolution) and merges into it at item 14.
 8. [x] `importstub.py`: deleted. Import stubs are linker output and not ledger entries
        in the new schema; `gotmap.py` gives the import → stub map. `gen_ledger.py` and
        `ledgerlib.py` still mention the `import-stub` kind until their rewrite.
@@ -74,7 +72,13 @@ delete with a reason, fix what depends on it, update its tests and
 13. [ ] `reconcile.py`, `config/main/ledger.overrides.tsv`. `fragments.py` deleted:
         function-start collection (item 9) should get the starts right at the source.
 14. [ ] Progress: `report.py` (kept: the objdiff report format outlives decomp.dev; moves
-        to the new schema's `decompiled` column), `linkcheck.py`.
+        to the new schema's `decompiled` column), `linkcheck.py`. Merge `revalidate.py`
+        into `linkcheck.py`: one tool that compiles `src/` once per file through the
+        gate's `compile_source` / `gate_function` / `GateContext`, reports per-function
+        failures (mismatch, compile error, not in the ledger) and the whole-image result,
+        and keeps `--toolchain` / `--clang` for pin changes. Then delete `revalidate.py`
+        and its tests, and update `docs/compiler.md` (Changing the pin) and
+        [docs/tools.md](docs/tools.md). Both are stopgaps until the viking `check`.
 15. [ ] Build inputs: `gen_compile_db.py`, `seed_externals.py`.
 16. [ ] `run_tests.py` and a last pass over [docs/tools.md](docs/tools.md).
 

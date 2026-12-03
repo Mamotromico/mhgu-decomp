@@ -276,15 +276,18 @@ def ledger_addresses(entries: list[dict]) -> dict[str, int]:
 
 
 def branch_addresses(relocs: list[dict], entries: list[dict], nso: Path,
-                     stub_cache: Path | None) -> tuple[dict[str, int], int]:
+                     stub_cache: Path | None, ledger: dict[str, int] | None = None
+                     ) -> tuple[dict[str, int], int]:
     """Symbol -> address for branch resolution, and how many sites used a PLT stub.
 
     The ledger names every defined function. An import has no ledger address, but the image
     calls it through a 12-byte PLT stub in ``.text``; ``gotmap`` recovers import -> stub from
     the stub's own code and the GOT relocations. Ledger names win on any collision, and an
     unavailable stub map is a warning (the site then stays ``unverified-reloc``, as before).
+    ``ledger`` is :func:`ledger_addresses` precomputed, for callers that gate many functions.
     """
-    ledger = ledger_addresses(entries)
+    if ledger is None:
+        ledger = ledger_addresses(entries)
     stubs: dict[str, int] = {}
     if any(r["symbol"] not in ledger for r in relocs):
         try:
@@ -429,28 +432,121 @@ def address_from_source(src: Path) -> str | None:
     return None
 
 
-def inventory_span(inventory: Path, addr: str) -> int | None:
-    """The inventory's instruction span for the function at ``addr``, or ``None``."""
-    prefix = addr + "\t"
+def inventory_spans(inventory: Path) -> dict[str, int]:
+    """``addr -> instruction span`` for every function in the Ghidra inventory."""
+    spans: dict[str, int] = {}
     with Path(inventory).open() as f:
         header = f.readline().rstrip("\n").split("\t")
-        kind, size = header.index("kind"), header.index("size")
+        addr, kind, size = header.index("addr"), header.index("kind"), header.index("size")
         for line in f:
-            if line.startswith(prefix):
-                row = line.rstrip("\n").split("\t")
-                return int(row[size]) if row[kind] == "function" else None
-    return None
+            row = line.rstrip("\n").split("\t")
+            if row[kind] == "function":
+                spans[row[addr]] = int(row[size])
+    return spans
 
 
-def verified_extent(text: bytes, addr: str, partition: int, inventory: Path) -> int:
+def verified_extent(text: bytes, addr: str, partition: int, spans: dict[str, int]) -> int:
     """The function's instruction-plus-pool extent; raises ``ValueError`` with the reason."""
-    try:
-        span = inventory_span(inventory, addr)
-    except (OSError, ValueError) as e:
-        raise ValueError(f"cannot read the inventory {inventory}: {e}") from e
+    span = spans.get(addr)
     if span is None:
-        raise ValueError(f"no function at {addr} in {inventory}")
+        raise ValueError(f"no function at {addr} in the inventory")
     return refimage.function_extent(refimage.body_of(text, addr, span), partition)
+
+
+# --- compile and gate -----------------------------------------------------------------
+
+class CompileError(Exception):
+    """clang ran and failed; ``rc`` is its exit code, ``output`` what it printed."""
+
+    def __init__(self, rc: int, output: str = ""):
+        super().__init__(f"compilation failed (clang exit {rc})")
+        self.rc, self.output = rc, output
+
+
+def compile_command(src: Path, obj: Path, toolchain: dict, build_config: Path) -> list[str]:
+    """The pinned compile of one file to an object, with one section per function."""
+    cflags = (list(toolchain["cflags"]) + list(toolchain.get("section_flags", []))
+              + include_dirs(build_config))
+    return [toolchain.get("clang", "clang"), *cflags, "-c", str(src), "-o", str(obj)]
+
+
+def compile_source(src: Path, obj: Path, toolchain: dict, build_config: Path,
+                   capture: bool = False) -> None:
+    """Compile ``src`` to ``obj``. Raises ``FileNotFoundError`` without clang and
+    :class:`CompileError` on a failed compile (its output kept when ``capture``)."""
+    obj.parent.mkdir(parents=True, exist_ok=True)
+    run = subprocess.run(compile_command(src, obj, toolchain, build_config),
+                         capture_output=capture, text=True)
+    if run.returncode:
+        raise CompileError(run.returncode, (run.stdout or "") + (run.stderr or ""))
+
+
+def defined_functions(obj: Path) -> list[str]:
+    """The names of the functions ``obj`` defines, in symbol-table order."""
+    _data, _sections, symbols, _symtabs = _elf32(obj)
+    return [s["name"] for s in symbols
+            if s["type"] == 2 and s["shndx"] not in (0, 0xFFF1, 0xFFF2)]
+
+
+class GateContext:
+    """What every gate run shares: the ledger, the reference ``.text`` and the maps.
+
+    Built once and reused, so gating many functions reads each input once.
+    """
+
+    def __init__(self, entries: list[dict], text: bytes, nso: Path,
+                 stub_cache: Path | None, spans: dict[str, int] | None = None):
+        self.entries, self.text, self.nso, self.stub_cache = entries, text, nso, stub_cache
+        self.spans = spans
+        self.by_addr = {e["addr"]: e for e in entries if e["addr"]}
+        self.by_name = {e["name"]: e for e in entries if e["addr"]}
+        self.ledger = ledger_addresses(entries)
+        self._slots: dict[str, int] | None = None
+        self._slot_error: str | None = None
+
+    def slots(self) -> dict[str, int]:
+        """The GOT slot map, loaded on first use; empty (with a warning) if unavailable."""
+        if self._slots is None:
+            try:
+                self._slots = pool_slots(self.entries,
+                                         gotmap.load_or_build(self.nso, self.stub_cache))
+            except (gotmap.GotError, OSError, ValueError) as e:
+                self._slots, self._slot_error = {}, str(e)
+                print(f"warning: GOT map unavailable ({e}); pool words stay unverified",
+                      file=sys.stderr)
+        return self._slots
+
+    def extent(self, entry: dict) -> int:
+        """The verified extent of ``entry``; raises ``ValueError`` with the reason."""
+        if self.spans is None:
+            raise ValueError("no inventory was loaded")
+        return verified_extent(self.text, entry["addr"], int(entry["size"]), self.spans)
+
+
+def gate_function(obj: Path, entry: dict, ctx: GateContext, body: int | None) -> dict:
+    """Gate the function ``entry`` names in the compiled ``obj``. Raises :class:`ElfError`.
+
+    Returns the verdict and what explains it: ``ok``, ``status``, ``cand`` (the compiled
+    bytes), ``patched`` (relocations resolved), ``ref``, ``sym``, ``relocs``,
+    ``unresolved``, ``via_stub`` and ``via_pool``. ``body`` is the verified extent, or
+    ``None`` to fail closed.
+    """
+    cand, sym, relocs = extract_function(obj, [entry["name"]])
+    addr = entry["addr"]
+    patched, unresolved, via_stub, via_pool = cand, [], 0, 0
+    if relocs:
+        addresses, via_stub = branch_addresses(relocs, ctx.entries, ctx.nso, ctx.stub_cache,
+                                               ledger=ctx.ledger)
+        slots = ctx.slots() if any(r["type"] in POOL_RELOCS for r in relocs) else {}
+        via_pool = sum(1 for r in relocs if r["type"] in POOL_RELOCS and r["symbol"] in slots)
+        patched, unresolved = resolve_relocations(cand, relocs, int(addr, 16),
+                                                  addresses, slots)
+    off = int(addr, 16) - refimage.BASE_ADDR
+    ok, ref, status = compare_body(patched, ctx.text, off, int(entry["size"]), body)
+    ok, status = refuse_unverified(ok, status, patched, ref, unresolved)
+    return {"ok": ok, "status": status, "cand": cand, "patched": patched, "ref": ref,
+            "sym": sym, "relocs": relocs, "unresolved": unresolved,
+            "via_stub": via_stub, "via_pool": via_pool}
 
 
 # --- diff -----------------------------------------------------------------------------
@@ -665,67 +761,54 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: could not read the reference .text from {args.nso}: {e}",
               file=sys.stderr)
         return 2
-    text = ref_path.read_bytes()
+    spans = None
+    if args.body is None:
+        try:
+            spans = inventory_spans(args.inventory)
+        except (OSError, ValueError) as e:
+            print(f"warning: cannot read the inventory {args.inventory}: {e}",
+                  file=sys.stderr)
+    ctx = GateContext(entries, ref_path.read_bytes(), args.nso, args.stub_cache, spans)
 
     body = args.body
     if body is None:
         try:
-            body = verified_extent(text, addr, size, args.inventory)
+            body = ctx.extent(entry)
         except ValueError as e:
             print(f"warning: no verified extent: {e}", file=sys.stderr)
 
     tc = json.loads(args.toolchain.read_text())
-    clang = tc.get("clang", "clang")
     if not args.build_config.exists():
         print(f"warning: build config {args.build_config} not found — compiling with no "
               f"include dirs", file=sys.stderr)
-    cflags = (list(tc["cflags"]) + list(tc.get("section_flags", []))
-              + include_dirs(args.build_config))
-
-    args.build_dir.mkdir(parents=True, exist_ok=True)
     obj = args.build_dir / f"{src.stem}.{addr}.o"
-    cmd = [clang, *cflags, "-c", str(src), "-o", str(obj)]
-    print(f"compile: {' '.join(cmd)}")
+    print(f"compile: {' '.join(compile_command(src, obj, tc, args.build_config))}")
     try:
-        subprocess.run(cmd, check=True)
+        compile_source(src, obj, tc, args.build_config)
     except FileNotFoundError:
-        print(f"error: clang not found ({clang}); run inside the devcontainer", file=sys.stderr)
+        print(f"error: clang not found ({tc.get('clang', 'clang')}); run inside the "
+              f"devcontainer", file=sys.stderr)
         return 2
-    except subprocess.CalledProcessError as e:
-        print(f"error: compilation failed (clang exit {e.returncode}); see the compiler output "
-              f"above", file=sys.stderr)
+    except CompileError as e:
+        print(f"error: {e}; see the compiler output above", file=sys.stderr)
         return 3
 
     try:
-        cand, sym, relocs = extract_function(obj, [entry["name"]])
+        g = gate_function(obj, entry, ctx, body)
     except ElfError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
+    ok, status, cand, patched, ref = g["ok"], g["status"], g["cand"], g["patched"], g["ref"]
+    relocs, unresolved = g["relocs"], g["unresolved"]
 
-    print(f"function: {entry['name']}  (object symbol {sym})")
-    patched, unresolved = cand, []
-    via_stub = 0
-    via_pool = 0
+    print(f"function: {entry['name']}  (object symbol {g['sym']})")
     if relocs:
-        addresses, via_stub = branch_addresses(relocs, entries, args.nso, args.stub_cache)
-        slots: dict[str, int] = {}
-        if any(r["type"] in POOL_RELOCS for r in relocs):
-            try:
-                slots = pool_slots(entries,
-                                   gotmap.load_or_build(args.nso, args.stub_cache))
-            except (gotmap.GotError, OSError, ValueError) as e:
-                print(f"warning: GOT map unavailable ({e}); pool words stay unverified",
-                      file=sys.stderr)
-            via_pool = sum(1 for r in relocs
-                           if r["type"] in POOL_RELOCS and r["symbol"] in slots)
-        patched, unresolved = resolve_relocations(cand, relocs, int(addr, 16),
-                                                  addresses, slots)
         resolved = len(relocs) - len(unresolved)
         via = ""
-        if via_stub:
-            via += f", {via_stub} via PLT stub"
-        if via_pool:
-            via += f", {via_pool} via GOT slot"
+        if g["via_stub"]:
+            via += f", {g['via_stub']} via PLT stub"
+        if g["via_pool"]:
+            via += f", {g['via_pool']} via GOT slot"
         if unresolved:
             print(f"  {YELLOW}relocations: {resolved}/{len(relocs)} resolved{via} — "
                   f"{len(unresolved)} cannot be verified{RESET}")
@@ -735,16 +818,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {DIM}relocations: {resolved}/{len(relocs)} resolved "
                   f"(branch/call{via}){RESET}")
 
-    off = int(addr, 16) - refimage.BASE_ADDR
-    ok, ref, status = compare_body(patched, text, off, size, body)
-
-    ok, status = refuse_unverified(ok, status, patched, ref, unresolved)
-
     if args.report is not None:
         result = gate_result(str(src), addr, entry["name"], patched, ref, ok, status,
                              body, size, bool(relocs),
-                             {"total": len(relocs), "via_stub": via_stub,
-                              "via_pool": via_pool,
+                             {"total": len(relocs), "via_stub": g["via_stub"],
+                              "via_pool": g["via_pool"],
                               "unresolved": [why for _off, why in unresolved]})
         if not ok:
             attach_disasm(result, patched, ref)

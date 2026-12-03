@@ -224,8 +224,9 @@ builtins.
 ## Changing the pin
 
 Any change to the compiler or its flags goes through `revalidate.py`. It recompiles
-every decompiled function under a candidate profile, re-runs the byte gate, and exits
-non-zero if any function stops matching. `--clang PATH` tests an unpacked compiler
+every file in `src/` under a candidate profile (`--toolchain`), gates every function
+they define, and exits non-zero if any stops matching. There is no accepted-residual
+list: a function that does not match belongs in `wip/`, not `src/`. `--clang PATH` tests an unpacked compiler
 before the devcontainer is rebuilt.
 
 A pin change also needs explicit approval from the project owner.

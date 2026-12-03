@@ -246,37 +246,33 @@ class VerifiedExtentTests(unittest.TestCase):
 
     LDR_PC_8 = struct.pack("<I", 0xE59F0000)     # ldr r0, [pc, #0]: loads +0x8
     BX_LR = struct.pack("<I", 0xE12FFF1E)
+    TEXT = LDR_PC_8 + BX_LR + b"\xaa" * 4 + bytes(0x200)
+    SPANS = {"60000000": 8}
 
-    def setUp(self):
+    def test_the_inventory_keeps_only_function_spans(self):
         import tempfile
-        self.dir = Path(tempfile.mkdtemp())
-        self.inv = self.dir / "inventory.tsv"
-        self.inv.write_text("addr\tkind\tsize\tname\n"
-                            "60000000\tfunction\t8\tf\n"
-                            "60000100\tdata\t4\tD_60000100\n")
-        self.text = self.LDR_PC_8 + self.BX_LR + b"\xaa" * 4 + bytes(0x200)
-
-    def tearDown(self):
-        import shutil
-        shutil.rmtree(self.dir)
+        with tempfile.TemporaryDirectory() as d:
+            inv = Path(d) / "inventory.tsv"
+            inv.write_text("addr\tkind\tsize\tname\n"
+                           "60000000\tfunction\t8\tf\n"
+                           "60000100\tdata\t4\tD_60000100\n")
+            self.assertEqual(bytegate.inventory_spans(inv), {"60000000": 8})
 
     def test_the_pool_word_extends_the_span(self):
-        self.assertEqual(bytegate.verified_extent(self.text, "60000000", 0x40, self.inv), 12)
+        self.assertEqual(bytegate.verified_extent(self.TEXT, "60000000", 0x40, self.SPANS), 12)
 
     def test_a_missing_row_fails(self):
         with self.assertRaisesRegex(ValueError, "no function at 60000010"):
-            bytegate.verified_extent(self.text, "60000010", 0x40, self.inv)
-
-    def test_a_data_row_is_not_a_function_span(self):
-        self.assertIsNone(bytegate.inventory_span(self.inv, "60000100"))
+            bytegate.verified_extent(self.TEXT, "60000010", 0x40, self.SPANS)
 
     def test_a_pool_word_beyond_the_partition_fails(self):
         with self.assertRaises(ValueError):
-            bytegate.verified_extent(self.text, "60000000", 8, self.inv)
+            bytegate.verified_extent(self.TEXT, "60000000", 8, self.SPANS)
 
-    def test_an_unreadable_inventory_fails(self):
-        with self.assertRaisesRegex(ValueError, "cannot read the inventory"):
-            bytegate.verified_extent(self.text, "60000000", 0x40, self.dir / "none.tsv")
+    def test_no_inventory_means_no_extent(self):
+        ctx = bytegate.GateContext([], self.TEXT, Path("/nso"), None, spans=None)
+        with self.assertRaisesRegex(ValueError, "no inventory"):
+            ctx.extent({"addr": "60000000", "size": "64"})
 
 
 class ShouldColorTests(unittest.TestCase):

@@ -1,10 +1,10 @@
-"""Tests for the candidate-toolchain re-validation tool (``tools/ledger/revalidate.py``).
+"""Tests for ``tools/ledger/revalidate.py``: re-gating every function in ``src/``.
 
-These pin the contract that makes a pin change reviewable: the selection is exactly the
-matched functions, a result is a regression iff the gate did not accept it, the summary
-is deterministic, and a missing gate report is an ``error`` (never a silent match).
+They pin the contract: every function a source file defines is gated, a function the
+ledger does not know or a file that does not compile is a failure (never skipped), a
+result is a failure iff the gate did not accept it, and the summary is deterministic.
 
-Pure functions + temp files — no clang, no Ghidra, no binary. Run with::
+No clang, no Ghidra, no binary: compiling and gating are mocked. Run with::
 
     python3 tests/ledger/test_revalidate.py
 """
@@ -16,274 +16,131 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "ledger"))
 
+import bytegate
 import revalidate
 
 
 def entry(**over) -> dict:
-    base = {
-        "module": "main", "addr": "60000000", "kind": "function",
-        "name": "func_60000000", "block": ".text", "group": "func_60000000",
-        "size": "4", "verify": "match",
-    }
+    base = {"addr": "60000000", "kind": "function", "name": "func_60000000", "size": "4"}
     base.update(over)
     return base
 
 
-class SelectTests(unittest.TestCase):
-    def test_keeps_only_matched_functions(self):
-        rows = [entry(addr="60000000"), entry(addr="60000004", verify="none"),
-                entry(addr="60000008", kind="data"), entry(addr="6000000c", verify="behaviour")]
-        got = revalidate.selected(rows)
-        self.assertEqual([e["addr"] for e in got], ["60000000"])
+class SourcesTests(unittest.TestCase):
+    def test_directories_are_walked_and_files_kept_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root / "nEnemy").mkdir()
+            a = root / "nEnemy" / "cEm001.cpp"
+            b = root / "top.cpp"
+            for f in (a, b):
+                f.write_text("")
+            (root / "nEnemy" / "cEm001.hpp").write_text("")
+            self.assertEqual(revalidate.sources([root, a]), sorted([a, b]))
 
-    def test_orders_by_module_then_addr(self):
-        rows = [entry(addr="60000010"), entry(addr="60000004"),
-                entry(addr="50000000", module="other")]
-        got = revalidate.selected(rows)
-        self.assertEqual([(e["module"], e["addr"]) for e in got],
-                         [("main", "60000004"), ("main", "60000010"),
-                          ("other", "50000000")])
-
-    def test_module_filter_and_limit(self):
-        rows = [entry(addr="60000004"), entry(addr="60000008"),
-                entry(addr="6000000c", module="other")]
-        self.assertEqual([e["addr"] for e in revalidate.selected(rows, module="main")],
-                         ["60000004", "60000008"])
-        self.assertEqual([e["addr"] for e in revalidate.selected(rows, limit=1)],
-                         ["60000004"])
+    def test_a_missing_path_yields_nothing(self):
+        self.assertEqual(revalidate.sources([Path("/nonexistent/src")]), [])
 
 
-class SummarizeTests(unittest.TestCase):
-    def test_counts_match_by_ok_not_status(self):
-        results = [{"ok": True, "status": "match"},
-                   {"ok": True, "status": None},
-                   {"ok": False, "status": "mismatch"},
-                   {"ok": False, "status": "mismatch"},
-                   {"ok": False, "status": None}]
-        self.assertEqual(revalidate.summarize(results),
-                         {"match": 2, "mismatch": 2, "error": 1})
+class GateSourceTests(unittest.TestCase):
+    """One compile per file, then one gate per defined function."""
+
+    ENTRIES = [entry(),
+               entry(addr="60000010", name="func_60000010", size="8"),
+               entry(addr="60000100", name="D_60000100", kind="data")]
+
+    def setUp(self):
+        self.ctx = bytegate.GateContext(self.ENTRIES, bytes(0x200), Path("/nso"), None,
+                                        spans={"60000000": 4, "60000010": 8})
+        self.work = Path(tempfile.mkdtemp())
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.work)
+
+    def gate(self, names, gate_ok=True, compile_error=None):
+        def fake_gate(_obj, e, _ctx, body):
+            ref = bytes(body or 0)
+            patched = ref if gate_ok else b"\xff" * len(ref)
+            return {"ok": gate_ok, "status": "match" if gate_ok else "mismatch",
+                    "patched": patched, "ref": ref, "unresolved": []}
+        with mock.patch.object(bytegate, "compile_source",
+                               side_effect=compile_error) as comp, \
+             mock.patch.object(bytegate, "defined_functions", return_value=names), \
+             mock.patch.object(bytegate, "gate_function", side_effect=fake_gate) as gate:
+            results = revalidate.gate_source(Path("src/m/a.cpp"), ctx=self.ctx,
+                                             toolchain={}, build_config=Path("b.json"),
+                                             work=self.work)
+        return results, comp, gate
+
+    def test_every_defined_function_is_gated_with_its_extent(self):
+        results, comp, gate = self.gate(["func_60000000", "func_60000010"])
+        self.assertEqual(comp.call_count, 1)
+        self.assertEqual([c.args[3] for c in gate.call_args_list], [4, 8])
+        self.assertEqual([(r["addr"], r["ok"]) for r in results],
+                         [("60000000", True), ("60000010", True)])
+
+    def test_a_mismatch_carries_its_count_and_words(self):
+        results, _comp, _gate = self.gate(["func_60000000"], gate_ok=False)
+        self.assertEqual((results[0]["status"], results[0]["diff_count"]), ("mismatch", 4))
+        self.assertEqual(results[0]["diff_words"][0]["want"], "00000000")
+
+    def test_a_function_missing_from_the_ledger_fails(self):
+        results, _comp, gate = self.gate(["helper"])
+        self.assertEqual(results[0]["status"], "not-in-ledger")
+        self.assertFalse(results[0]["ok"])
+        gate.assert_not_called()
+
+    def test_a_data_name_is_not_gated_as_a_function(self):
+        results, _comp, gate = self.gate(["D_60000100"])
+        self.assertEqual(results[0]["status"], "not-a-function")
+        gate.assert_not_called()
+
+    def test_a_compile_error_is_one_failure_for_the_file(self):
+        results, _comp, gate = self.gate(
+            ["func_60000000"], compile_error=bytegate.CompileError(1, "x" * 1000))
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["status"], "compile-error")
+        self.assertEqual(len(results[0]["detail"]), 400)
+        gate.assert_not_called()
+
+    def test_a_missing_extent_is_passed_on_as_none(self):
+        self.ctx.spans = {}
+        results, _comp, gate = self.gate(["func_60000000"], gate_ok=False)
+        self.assertIsNone(gate.call_args.args[3])
+        self.assertIn("no function at 60000000", results[0]["detail"])
+
+
+class SummaryTests(unittest.TestCase):
+    RESULTS = [revalidate.record(Path("a.cpp"), "f", ok=True, status="match"),
+               revalidate.record(Path("a.cpp"), "g", status="mismatch", diff_count=3),
+               revalidate.record(Path("b.cpp"), "", status="compile-error")]
+
+    def test_counts_by_status_with_match_from_ok(self):
+        self.assertEqual(revalidate.summarize(self.RESULTS),
+                         {"match": 1, "mismatch": 1, "compile-error": 1})
 
     def test_format_counts_puts_match_first(self):
         self.assertEqual(revalidate.format_counts({"mismatch": 3, "match": 10}),
                          "match=10, mismatch=3")
 
+    def test_report_lists_only_failures(self):
+        rep = revalidate.build_report("config/x.json", "clang", "v", self.RESULTS)
+        self.assertEqual(rep["total"], 3)
+        self.assertEqual([r["name"] for r in rep["failures"]], ["g", ""])
 
-class RegressionTests(unittest.TestCase):
-    def test_excludes_matches_and_keeps_actionable_fields(self):
-        results = [
-            {"module": "main", "addr": "60000004", "name": "func_60000004",
-             "ok": True, "status": "match", "diff_count": 0},
-            {"module": "main", "addr": "60000008", "name": "func_60000008",
-             "ok": False, "status": "mismatch", "diff_count": 2, "rc": 1,
-             "diff_words": [{"offset": 4, "got": "00000000", "want": "11111111"}]},
-        ]
-        regs = revalidate.regressions(results)
-        self.assertEqual(len(regs), 1)
-        r = regs[0]
-        self.assertEqual((r["addr"], r["status"], r["diff_count"], r["rc"]),
-                         ("60000008", "mismatch", 2, 1))
-        self.assertEqual(r["diff_words"][0]["offset"], 4)
-
-
-class ResultFromReportTests(unittest.TestCase):
-    def test_report_is_normalized(self):
-        e = entry(addr="60000008")
-        rep = {"ok": False, "status": "too-long", "diff_count": 5,
-               "diff_words": [{"offset": 0, "got": "aa", "want": "bb"}]}
-        r = revalidate.result_from_report(e, rep, rc=1)
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["status"], "too-long")
-        self.assertEqual(r["diff_count"], 5)
-        self.assertEqual(r["rc"], 1)
-
-    def test_missing_report_is_an_error_with_detail(self):
-        e = entry()
-        r = revalidate.result_from_report(e, None, rc=3, output="x" * 1000)
-        self.assertFalse(r["ok"])
-        self.assertEqual(r["status"], "error")
-        self.assertEqual(r["rc"], 3)
-        self.assertLessEqual(len(r["detail"]), 400)
-
-    def test_report_ok_wins(self):
-        e = entry()
-        r = revalidate.result_from_report(e, {"ok": True, "status": "match"}, rc=0)
-        self.assertTrue(r["ok"])
-
-
-class ReportTests(unittest.TestCase):
-    def test_build_report_shape(self):
-        results = [{"module": "main", "addr": "60000000", "name": "func_60000000",
-                    "ok": True, "status": "match", "diff_count": 0, "rc": 0}]
-        rep = revalidate.build_report("config/x.json", "/opt/clang/bin/clang",
-                                      "clang version 4.0.1", results)
-        self.assertEqual(rep["total"], 1)
-        self.assertEqual(rep["counts"], {"match": 1})
-        self.assertEqual(rep["regressions"], [])
-        self.assertEqual(rep["clang"], "/opt/clang/bin/clang")
-
-    def test_write_tsv_skips_matches(self):
-        results = [
-            {"addr": "60000000", "name": "a", "ok": True, "status": "match", "rc": 0,
-             "diff_count": 0},
-            {"addr": "60000004", "name": "b", "ok": False, "status": "mismatch", "rc": 1,
-             "diff_count": 2},
-        ]
+    def test_tsv_skips_matches(self):
         with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "r.tsv"
-            revalidate.write_tsv(p, results)
+            p = Path(d) / "out.tsv"
+            revalidate.write_tsv(p, self.RESULTS)
             lines = p.read_text().splitlines()
-        self.assertEqual(lines[0], "addr\tname\tstatus\tdiff_count\trc")
-        self.assertEqual(len(lines), 2)
-        self.assertIn("mismatch", lines[1])
-
-
-class KnownResidualTests(unittest.TestCase):
-    def test_read_valid_baseline(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "known.tsv"
-            p.write_text("# evidence lives in the compiler investigation\n"
-                         "module\taddr\tstatus\tdiff_count\n"
-                         "main\t60000001\tmismatch\t2\n\n"
-                         "other\t0x60000002\tbody-length\t0\n")
-            got = revalidate.read_known_residuals(p)
-        self.assertEqual(got, {
-            ("main", "60000001"): {"status": "mismatch", "diff_count": 2},
-            ("other", "60000002"): {"status": "body-length", "diff_count": 0},
-        })
-
-    def test_bad_row_is_rejected(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "known.tsv"
-            p.write_text("main\t60000001\tmismatch\n")
-            with self.assertRaises(ValueError):
-                revalidate.read_known_residuals(p)
-
-    def test_duplicate_is_rejected(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "known.tsv"
-            p.write_text("main\t60000001\tmismatch\t1\n"
-                         "main\t60000001\tbody-length\t1\n")
-            with self.assertRaises(ValueError):
-                revalidate.read_known_residuals(p)
-
-
-class ClassifyResidualTests(unittest.TestCase):
-    def results(self):
-        return [
-            {"module": "main", "addr": "60000000", "name": "match", "ok": True,
-             "status": "match", "diff_count": 0},
-            {"module": "main", "addr": "60000004", "name": "known", "ok": False,
-             "status": "mismatch", "diff_count": 2},
-            {"module": "main", "addr": "60000008", "name": "changed", "ok": False,
-             "status": "mismatch", "diff_count": 2},
-            {"module": "main", "addr": "6000000c", "name": "resolved", "ok": True,
-             "status": "match", "diff_count": 0},
-            {"module": "main", "addr": "60000010", "name": "new", "ok": False,
-             "status": "body-length", "diff_count": None},
-        ]
-
-    def baseline(self):
-        return {
-            ("main", "60000004"): {"status": "mismatch", "diff_count": 2},
-            ("main", "60000008"): {"status": "mismatch", "diff_count": 4},
-            ("main", "6000000c"): {"status": "body-length", "diff_count": 1},
-            ("main", "60000014"): {"status": "mismatch", "diff_count": 3},
-        }
-
-    def test_exact_known_residuals_are_accepted(self):
-        got = revalidate.classify_residuals(self.results(), self.baseline())
-        self.assertEqual([r["classification"] for r in got["results"]],
-                         ["match", "known-residual", "regression",
-                          "resolved-residual", "regression"])
-        self.assertEqual([r["addr"] for r in got["known_residuals"]], ["60000004"])
-        self.assertEqual([r["addr"] for r in got["regressions"]],
-                         ["60000008", "60000010"])
-        self.assertEqual([r["addr"] for r in got["resolved_residuals"]],
-                         ["6000000c"])
-        self.assertEqual([r["addr"] for r in got["missing_residuals"]],
-                         ["60000014"])
-
-    def test_changed_known_residual_is_a_regression_with_expected_detail(self):
-        got = revalidate.classify_residuals(self.results(), self.baseline())
-        changed = got["regressions"][0]
-        self.assertEqual(changed["addr"], "60000008")
-        self.assertEqual(changed["expected"],
-                         {"status": "mismatch", "diff_count": 4})
-
-    def test_report_with_baseline_separates_statuses(self):
-        rep = revalidate.build_report("profile", "clang", "version",
-                                      self.results(), baseline=self.baseline())
-        self.assertEqual(rep["counts"],
-                         {"match": 1, "known-residual": 1, "regression": 2,
-                          "resolved-residual": 1})
-        self.assertEqual(len(rep["known_residuals"]), 1)
-        self.assertEqual(len(rep["resolved_residuals"]), 1)
-        self.assertEqual(len(rep["missing_residuals"]), 1)
-
-    def test_report_without_baseline_preserves_old_shape(self):
-        results = self.results()[:2]
-        rep = revalidate.build_report("profile", "clang", "version", results)
-        self.assertEqual(rep["counts"], {"match": 1, "mismatch": 1})
-        self.assertEqual(len(rep["regressions"]), 1)
-        self.assertNotIn("known_residuals", rep)
-
-
-class WriteTsvKnownResidualTests(unittest.TestCase):
-    def test_accepts_are_omitted_from_regression_tsv(self):
-        results = [
-            {"addr": "60000000", "name": "a", "ok": True, "status": "match",
-             "rc": 0, "diff_count": 0},
-            {"addr": "60000004", "name": "b", "ok": False, "status": "mismatch",
-             "rc": 1, "diff_count": 2, "classification": "known-residual"},
-            {"addr": "60000008", "name": "c", "ok": False, "status": "body-length",
-             "rc": 1, "diff_count": None, "classification": "regression"},
-        ]
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "r.tsv"
-            revalidate.write_tsv(p, results)
-            lines = p.read_text().splitlines()
-        self.assertEqual(len(lines), 2)
-        self.assertIn("60000008", lines[1])
-
-
-class BodyForTests(unittest.TestCase):
-    def test_leaf_uses_inventory_instruction_extent(self):
-        warnings = []
-        body = revalidate.body_for(entry(size="1368"), {"60000000": 4},
-                                   b"\x1e\xff\x2f\xe1", warnings)
-        self.assertEqual(body, 4)
-        self.assertEqual(warnings, [])
-
-    def test_pool_reader_uses_instruction_plus_pool_extent(self):
-        warnings = []
-        body = revalidate.body_for(entry(size="16"), {"60000000": 8},
-                                   b"\x04\x00\x9f\xe5\x1e\xff\x2f\xe1", warnings)
-        self.assertEqual(body, 16)
-        self.assertEqual(warnings, [])
-
-    def test_missing_inventory_has_no_partition_fallback(self):
-        warnings = []
-        body = revalidate.body_for(entry(size="16"), {}, b"\x1e\xff\x2f\xe1", warnings)
-        self.assertIsNone(body)
-        self.assertIn("no gate extent", warnings[0])
-
-    def test_invalid_pool_target_has_no_partition_fallback(self):
-        warnings = []
-        body = revalidate.body_for(entry(size="24"), {"60000000": 4},
-                                   b"\x10\x00\x9f\xe5", warnings)
-        self.assertIsNone(body)
-        self.assertIn("literal load", warnings[0])
-
-
-class WriteRefBinTests(unittest.TestCase):
-    def test_name_carries_block_start(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = revalidate.write_ref_bin(b"\x00\x01", Path(d))
-            self.assertEqual(p.name, ".text_60000000.bin")
-            self.assertEqual(p.read_bytes(), b"\x00\x01")
+        self.assertEqual(lines[0], "source\taddr\tname\tstatus\tdiff_count")
+        self.assertEqual(lines[1:], ["a.cpp\t\tg\tmismatch\t3",
+                                     "b.cpp\t\t\tcompile-error\t"])
 
 
 class RemapIncludeTests(unittest.TestCase):
@@ -320,17 +177,17 @@ class RemapIncludeTests(unittest.TestCase):
 
 
 class EffectiveProfileTests(unittest.TestCase):
-    def test_clang_override_is_written_without_touching_source(self):
+    def test_clang_override_leaves_the_profile_file_alone(self):
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "base.json"
             src.write_text(json.dumps({"clang": "/original/clang", "cflags": []}))
-            work = Path(d) / "work"
-            work.mkdir()
-            tmp, data = revalidate.effective_profile(src, "/local/clang", work)
+            data = revalidate.effective_profile(src, "/local/clang")
             self.assertEqual(data["clang"], "/local/clang")
-            self.assertNotEqual(tmp, src)
-            self.assertEqual(json.loads(tmp.read_text())["clang"], "/local/clang")
             self.assertEqual(json.loads(src.read_text())["clang"], "/original/clang")
+
+    def test_a_bad_profile_is_a_setup_error(self):
+        with self.assertRaises(revalidate.SetupError):
+            revalidate.effective_profile(Path("/nonexistent.json"), None)
 
 
 if __name__ == "__main__":
