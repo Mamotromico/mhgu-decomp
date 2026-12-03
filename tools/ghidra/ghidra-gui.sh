@@ -9,7 +9,7 @@
 #        Set GHIDRA_VNC_GEOMETRY (default 1920x1080) to match your browser
 #        window; resize=scale fits that screen to the tab.
 #   2. X11 (Linux host only — requires the X socket + DISPLAY configured in
-#        devcontainer.json):
+#        docker-compose.override.yml):
 #        ./ghidra-gui.sh x11
 set -euo pipefail
 
@@ -31,7 +31,7 @@ case "$mode" in
     fi
     echo "ghidra-gui: using DISPLAY=${DISPLAY}" >&2
     # MIT-SHM needs the container to share the host's IPC namespace
-    # (runArgs --ipc=host in devcontainer.json). Without it the host X server
+    # (ipc: host in docker-compose.override.yml). Without it the host X server
     # can't see Java's shared memory and windows paint blank grey; fall back
     # to the slow socket path with GHIDRA_NO_MITSHM=1 in that case.
     if [ "${GHIDRA_NO_MITSHM:-0}" = 1 ]; then

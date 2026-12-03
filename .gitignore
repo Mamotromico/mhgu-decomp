@@ -1,29 +1,8 @@
-# =============================================================================
-# mhgu-decomp — .gitignore
-# =============================================================================
-# The original game is COPYRIGHTED. Neither it nor any derived extraction of it
-# may ever be committed to this repository. Everything a contributor supplies
-# locally lives under baserom/ and is ignored wholesale.
-#
-# Derived/analysis output (build products, Ghidra projects) is also ignored: it
-# is reproducible from the (untracked) original binary.
-# =============================================================================
-
-# --- Original game data: NEVER commit -----------------------------------------
-# Ignore the entire baserom tree, but keep the empty directory itself in Git.
+# binary
 baserom/*
 !baserom/.gitkeep
 
-# --- Ghidra projects & analysis artifacts -------------------------------------
-*.gpr
-*.rep/
-*.ghidra/
-ghidra_project*/
-ghidra_projects/
-
-# --- Build & derived output ---------------------------------------------------
-# Anchored to the repo root: the generated build tree. An unanchored `build/` also
-# swallowed legitimate source dirs (tools/build/, tests/build/).
+# build
 /build/
 extracted/
 out/
@@ -33,15 +12,16 @@ out/
 *.elf
 *.map
 
-# --- Python -------------------------------------------------------------------
+# python
 __pycache__/
 *.py[cod]
 .venv/
 venv/
 
-# --- Secrets / local environment ----------------------------------------------
-# A local .env may hold the model API key named by 'api_key_env' in config/model.json.
-# It is never committed; commit a .env.example instead if a template is needed.
+# secrets
 .env
 .env.*
 !.env.example
+
+# overrides
+/docker-compose.override.yml

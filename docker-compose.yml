@@ -1,0 +1,10 @@
+services:
+  dev:
+    build:
+      context: .
+
+    tty: true
+    init: true
+
+    volumes:
+      - .:/workspaces/mhgu-decomp:cached

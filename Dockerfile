@@ -15,7 +15,7 @@ ARG BASE_IMAGE=ubuntu:24.04
 FROM ${BASE_IMAGE}
 
 # ---------------------------------------------------------------------------
-# Build arguments — pin these in devcontainer.json or a `docker build` command.
+# Build arguments — pinned here; override with compose build.args/--build-arg.
 # ---------------------------------------------------------------------------
 # Treat GHIDRA_VERSION as PINNED. Only change it deliberately (see AGENTS.md).
 # NOTE: pinned to 12.1.2 to match the prebuilt Switch-Loader extension
@@ -187,5 +187,8 @@ RUN set -eux; \
 # Select the non-root user before WORKDIR so /workspace is created writable by
 # the contributor when the image is run without a bind mount.
 USER ubuntu
-WORKDIR /workspace
-CMD ["/bin/bash"]
+# Mount point for the persistent Claude Code volume (see devcontainer.json).
+# Created here as `ubuntu` so a fresh named volume inherits this ownership;
+# otherwise Docker would create it root-owned and Claude could not write to it.
+RUN mkdir -p /home/ubuntu/.claude
+WORKDIR /workspaces

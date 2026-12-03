@@ -1,0 +1,8 @@
+# The build context is the repository root, which also holds baserom/ (the
+# contributor's copyrighted game data and everything derived from it). None of
+# that may ever end up in an image (AGENTS.md, hard rule 1).
+#
+# The Dockerfile currently copies nothing from the context, so exclude
+# everything. If a COPY/ADD is ever added, re-include just what it needs with
+# a `!path` line below — never baserom/.
+*
