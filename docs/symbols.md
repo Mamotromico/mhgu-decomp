@@ -306,7 +306,9 @@ Both NSO imports predate `function_starts.py`: the seed script then collected
 `starts.tsv`, which adds calls, tail branches and computed addresses; a new import
 passes `function_starts.py --nso <nso> -o <tsv>`'s output as its argument. The
 annotated MHGU program gets the further starts through `inventory.py seed` (see
-[ledger.md](ledger.md#ghidra-inventory)).
+[ledger.md](ledger.md#ghidra-inventory)). After seeding, `ExportCallGraph.java` was rerun read-only on
+`mhgu-decomp:/main.nso` (output `callgraph/mhgu-decomp/`), so references belong to the
+seeded functions.
 
 The target's own Ghidra project is `baserom/ghidra/mhgu-decomp`, holding
 `/main.nso`: a copy of `donors:/mhgu/main.nso` (packed with `DomainFile.packFile`
