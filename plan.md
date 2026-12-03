@@ -62,9 +62,30 @@ One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
 8. [x] `importstub.py`: deleted. Import stubs are linker output and not ledger entries
        in the new schema; `gotmap.py` gives the import → stub map. `gen_ledger.py` and
        `ledgerlib.py` still mention the `import-stub` kind until their rewrite.
-9. [ ] Function-start collection (planned): `.ARM.exidx`, relocations, branch
+9. [x] Function-start collection (planned): `.ARM.exidx`, relocations, branch
        targets; `SeedFunctionStarts.java` wired into `inventory.sh`; review
        `InventoryExport.java`.
+       > **Done (2026-12-03):** `tools/nso/function_starts.py` (no Ghidra) writes
+       > `starts/starts.tsv` with each start's evidence; 72,005 starts, a superset of
+       > the seeded donor analysis. `SeedFunctionStarts.java` now reads that file and
+       > can split an analysed program's functions. `inventory.sh` replaced by
+       > `inventory.py` (`export` read-only, `seed` with a project backup), both on the
+       > annotated `mhgu-decomp:/main.nso`, never re-analysing it.
+       > `InventoryExport.java`: `source`/`name_class` dropped, `class` renamed
+       > `block_class`, function `size` is the contiguous range holding the entry.
+       > `inventory.py seed` (1,381 created, 868 split, none failed), then `export`:
+       > the 72,005 functions below the PLT equal `starts.tsv`; 5,211 non-contiguous
+       > bodies; 198 `.text` gaps (27,893 bytes) left for the byte accounting in
+       > `gen_ledger.py` (item 11).
+       - [x] Follow-up: tail branches inside the caller's range need the
+             stack-pointer check.
+             > **Done (2026-12-03):** a `b` right after an `lr`-restoring epilogue
+             > with the same condition, whose target cannot be fallen into, is a tail
+             > call: 44 more starts (72,049), all `push` prologues; the 2 shared
+             > endings and an early-dropped frame (`pop` then `bne`) are rejected and
+             > tested. Re-seeded (44 created, 34 split) and re-exported: functions
+             > below the PLT equal `starts.tsv`. Leaf tail calls (no saved `lr`) stay
+             > undetectable; sampled candidates were all internal.
 10. [ ] `ledgerlib.py`: the schema in [docs/ledger.md](docs/ledger.md).
 11. [ ] `gen_ledger.py`: rewrite on the collected starts, the inventory and the symbol
         pipeline's names and classes.

@@ -35,8 +35,8 @@ game's executable
  │                                                 ledger ─┬─► validate.py
  │                                                    ▲    └─► gen_compile_db.py
  │                                                    │
- └─► function starts ─┬─► Ghidra (inventory.sh) ─┐    │
-                      └──────────────────────────┴─► gen_ledger.py
+ └─► function_starts.py ─┬─► Ghidra (inventory.py) ─┐    │
+                         └──────────────────────────┴─► gen_ledger.py
 ```
 
 Every tool that reads the ledger does so through `ledgerlib.py`, the single source of
@@ -54,14 +54,15 @@ Getting the original bytes and link metadata out of the game's executable.
 | `refimage.py` | Reads the reference `.text` (through `refcache.py`), slices one function's bytes, and computes its extent including its literal pool. A library for the gate and ledger tools. | Active |
 | `gotmap.py` | Builds the GOT slot → symbol map and the import → PLT stub map from the executable's dynamic metadata. | Active |
 | nx2elf (submodule) | Converts the executable to ELF32 for viking and asm-differ. | Planned |
-| Function-start collection | Collects function starts from `.ARM.exidx`, `R_ARM_RELATIVE` targets, `bl` targets and tail branches (see [ledger.md](ledger.md#function-boundaries)). | Planned |
+| `function_starts.py` | Collects function starts from `.ARM.exidx`, `R_ARM_RELATIVE` targets, exports, and by following the code, `bl` targets, tail branches and computed addresses; writes each start with its evidence to `starts/starts.tsv` (see [ledger.md](ledger.md#function-boundaries)). | Active |
 
 ## Analysis — `tools/ghidra/`, `tools/nso/`
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
 | `ghidra-gui.sh` | Launches the Ghidra GUI (noVNC or X11). For humans. | Active |
-| `inventory.sh`, `InventoryExport.java` | Full auto-analysis, then a deterministic TSV export of functions, data, gaps, externals and blocks. Seeds the ledger. | Active; to be seeded with the collected function starts before analysis |
+| `inventory.py`, `InventoryExport.java` | `export`: a read-only, deterministic TSV export of the annotated program's functions, data, gaps, externals and blocks, for the ledger. `seed`: backs up the project and applies `starts.tsv` through `SeedFunctionStarts.java`. | Active |
+| `SeedFunctionStarts.java` | Creates a function at every start in `starts.tsv`, as a pre-script before auto-analysis or on an analysed program (splitting and re-flowing the functions a start falls in); lists starts it cannot apply and functions with no start. | Active |
 | `text_align.py` | Aligns two mostly identical binaries shifted by insertions. | Active |
 | `compare_sections.py` | Summarises the byte-level difference between two sections. | Active |
 
@@ -129,7 +130,6 @@ architecture-independent.
 | `wip.py` | Seeds a `wip/` file from the Ghidra draft, re-gates on save with an aligned diff, runs the rule checker, rewrites the header. | Planned |
 | Promotion tool | Moves a function from `wip/` into its translation unit in `src/` and strips the header. | Planned |
 | `tools/symbols/` | Symbol pipeline: donor parsing, name matching, type emission. See [symbols.md](symbols.md). | Donor parsing, 3DS → MHXX and MHXX → MHGU matching active; type emission planned |
-| `SeedFunctionStarts.java` | Seeds function starts from `.ARM.exidx` and `R_ARM_RELATIVE` targets before auto-analysis. | Active (donors); not yet wired into `inventory.sh` |
 | `DisableParamId.java` | Headless pre-script: turns off Decompiler Parameter ID for the auto-analysis that follows. | Active (donors) |
 | `ExportDtiMap.java` | Exports the DTI class map: name, parent, size, `newInstance`, class vtable and slots. Handles clang (Switch) and armcc (3DS) code. | Active |
 | `Setup3dsStatic.java`, `SeedInitArray.java` | Prepare the 3DS static module for analysis: segments, labels, function starts, static initializers. | Active (donors) |

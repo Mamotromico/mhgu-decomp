@@ -1,7 +1,7 @@
 """Generate the committed symbol ledger from the Ghidra inventory export.
 
 The inventory export (``tools/ghidra/InventoryExport.java`` driven by
-``tools/ghidra/inventory.sh`` → ``baserom/work/inventory/``) is a *draft*: it proposes cut
+``tools/ghidra/inventory.py`` → ``baserom/work/inventory/``) is a *draft*: it proposes cut
 points but never decides identity, boundaries, names, or the progress denominator. This tool
 promotes that draft into the **committed, typed symbol ledger** — the single source of truth
 every downstream mechanism (build inputs, the shared "matched" predicate, the denominator)
@@ -372,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("inventory.tsv", "inventory.gaps.tsv", "inventory.externals.tsv"):
         if not (args.in_dir / name).exists():
             print(f"error: missing {args.in_dir / name}", file=sys.stderr)
-            print("run tools/ghidra/inventory.sh first", file=sys.stderr)
+            print("run tools/ghidra/inventory.py first", file=sys.stderr)
             return 2
 
     entries, stats = build_entries(args.in_dir, args.module)
@@ -380,7 +380,7 @@ def main(argv: list[str] | None = None) -> int:
     stats["blocks"] = "yes" if extents else "no (draft sizes)"
     if not extents:
         print("warning: inventory.blocks.tsv missing — block heads/tails unbounded; "
-              "rerun tools/ghidra/inventory.sh", file=sys.stderr)
+              "rerun tools/ghidra/inventory.py", file=sys.stderr)
     stats["heads_filled"] = fill_block_heads(entries, extents, args.module)
     entries = sort_entries(entries)
     stats["partitioned"] = partition_sizes(entries, {b: e for b, (_s, e) in extents.items()})

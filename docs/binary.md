@@ -93,6 +93,31 @@ five kinds of evidence in the binary; no one of them is complete.
 How they combine into the ledger's boundaries is in
 [ledger.md](ledger.md#function-boundaries).
 
+### Collected starts
+
+`tools/nso/function_starts.py` combines the evidence (its rules are in its
+docstring). On the current executable it finds 72,049 starts below the PLT:
+
+| Evidence | Starts | Only this evidence |
+| --- | ---: | ---: |
+| `.ARM.exidx` | 49,215 | 12 |
+| Relocation targets | 42,979 | 16,525 |
+| Exports | 17 | 3 |
+| Entry point | 1 | 0 |
+| `bl` targets | 22,630 | 3,840 |
+| Tail-branch targets | 11,187 | 1,488 |
+| Computed addresses | 44 | 6 |
+
+- All 6,020 jump tables reached in the code resolve.
+- Every function of the seeded donor analysis (`donors:/mhgu/main.nso`, 70,624 below
+  the PLT) is among the starts. The 1,425 further starts each follow a literal-pool
+  word, a return or an unconditional branch: functions that analysis had folded into
+  a neighbour, mostly tail-call targets.
+- About 23,030 `b`s directly follow an epilogue that restores `lr`. All but 54 target
+  a start found otherwise; those 54 name 44 functions inside their caller's range.
+- A tail call from a function that never saves `lr` is a plain `b` and cannot be told
+  from an internal branch. Sampled candidates of that shape were all internal.
+
 ### `.ARM.exidx`
 
 The ARM exception-handling index. Its presence shows the game was built with unwind
@@ -100,11 +125,12 @@ tables.
 
 - **Location.** The `MOD0` header's `eh_frame_hdr` fields delimit it: `0x616beda4` to
   `0x6171efa4`, inside `.rodata.1`. It is not reachable through the dynamic section.
-- **Format.** 49,216 sorted 8-byte entries. Word 0 is a PREL31 offset to a function
-  start. Word 1 is `EXIDX_CANTUNWIND` (`1`), an inline compact unwind description (top
-  bit set), or a PREL31 pointer into `.ARM.extab`.
-- **Coverage.** All entries point into `.text`. The last entry covers the whole PLT
-  and is `EXIDX_CANTUNWIND`.
+- **Format.** 49,216 8-byte entries. Word 0 is a PREL31 offset to a function start.
+  Word 1 is `EXIDX_CANTUNWIND` (`1`), an inline compact unwind description (top bit
+  set), or a PREL31 pointer into `.ARM.extab`.
+- **Coverage.** All entries point into `.text`. The first entry covers the whole PLT
+  (`0x613efd44`, its header) and is `EXIDX_CANTUNWIND`; the other 49,215 are sorted by
+  address, from `0x60000024` to `0x613efc78`.
 - **Merged entries.** The linker drops an entry whose unwind data equals the previous
   entry's (GNU ld merges adjacent entries; lld removes duplicate per-function
   `.ARM.exidx` sections, which is the same under `-ffunction-sections`). No two
@@ -139,6 +165,10 @@ it is within `bl` range throughout, so the linker inserted no branch veneers.
   run. Returns take
   several forms (`bx lr`, `pop {…, pc}`, `ldm`) and can be conditional, so a return
   does not by itself end a function.
+- **Frames can end early.** A function can restore its saved registers and `lr`
+  partway through, then go on without a frame, branching inside itself and ending in
+  its own tail call. Code after an epilogue is therefore not necessarily the end of
+  the function.
 - **Literal pools** sit between functions, and a pool word can decode as a branch. A
   branch counts only when it is reached by following the code from a known start.
 

@@ -260,7 +260,7 @@ data objects), 4,842 named functions in all.
 | `tools/symbols/nso_dynsym.py <nso> -o <tsv>` | `symbols/mhxx_1.0_dynsym.tsv`: address, size, type, binding, defined, name, demangled |
 | `tools/symbols/ctr_extract.py <image> -o <dir>` | `3ds-mhxx/`: `exheader.bin`, `ExeFS/` (decompressed `code.bin`), `RomFS/` from a decrypted `.3ds` image |
 | `tools/symbols/cro_symbols.py <module dir> -o <tsv>` | `symbols/3ds_mhx.tsv`: module, export/import, name, demangled, segment, offset, address |
-| `tools/ghidra/SeedFunctionStarts.java` | Seeds function starts from `.ARM.exidx` and `R_ARM_RELATIVE` targets before auto-analysis |
+| `tools/ghidra/SeedFunctionStarts.java <starts.tsv>` | Creates a function at every start of `tools/nso/function_starts.py --nso <nso>`'s output, as a pre-script before auto-analysis |
 | `tools/ghidra/ExportDtiMap.java <ctor\|auto> <dir>` | `dti/dti.tsv` (one row per DTI) and `dti/dti_vtables.tsv` (one row per class vtable slot); `dti_3ds/` for the 3DS build. `auto` finds the constructor from labelled `Class::DTI` objects. The `note` column says where a vtable came from when not from `newInstance()` (symbol, derived constructors) |
 | `tools/ghidra/Setup3dsStatic.java` | Pre-script for a raw `code.bin` import: segments, `.bss`, export labels, Thumb-aware function starts |
 | `tools/ghidra/SeedInitArray.java <start> <end>` | Creates the static initializers listed in a self-relative init table |
@@ -300,6 +300,13 @@ relocations.
 `/mhgu/main.nso` is MHGU, imported headless with `SeedFunctionStarts.java` and
 `DisableParamId.java` as pre-scripts, then `ExportDtiMap.java 0x607aedcc` (output
 `dti_mhgu/`) and `ExportCallGraph.java` (output `callgraph/mhgu/`).
+
+Both NSO imports predate `function_starts.py`: the seed script then collected
+`.ARM.exidx` starts and relocation targets itself. It now reads the collector's
+`starts.tsv`, which adds calls, tail branches and computed addresses; a new import
+passes `function_starts.py --nso <nso> -o <tsv>`'s output as its argument. The
+annotated MHGU program gets the further starts through `inventory.py seed` (see
+[ledger.md](ledger.md#ghidra-inventory)).
 
 The target's own Ghidra project is `baserom/ghidra/mhgu-decomp`, holding
 `/main.nso`: a copy of `donors:/mhgu/main.nso` (packed with `DomainFile.packFile`

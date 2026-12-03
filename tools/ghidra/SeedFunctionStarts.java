@@ -1,116 +1,142 @@
-// Seed function starts from binary evidence, before auto-analysis.
+// Seed function starts from tools/nso/function_starts.py's starts.tsv.
 //
-// Sources (see docs/binary.md, "Function boundaries"):
-//   1. .ARM.exidx, located through the MOD0 header's eh_frame_hdr fields.
-//   2. R_ARM_RELATIVE relocation targets that land in an executable block
-//      (vtable slots, function-pointer tables).
+// The starts come from binary evidence only (.ARM.exidx, relocation targets, exports,
+// calls, tail branches and computed addresses; see docs/ledger.md, "Function
+// boundaries"); this script only applies them, so Ghidra and the ledger share one list.
 //
-// Run it on a freshly imported, unanalysed program, then run auto-analysis.
-// GUI: Script Manager -> category mhgu-decomp -> SeedFunctionStarts.java
-// Headless: -noanalysis -postScript SeedFunctionStarts.java, then analyse.
+// Two uses:
+//   * Pre-script on a fresh import, before auto-analysis: analysis then follows the
+//     code from every start.
+//       -import main.nso -preScript SeedFunctionStarts.java <starts.tsv>
+//   * Post-script on an analysed program (tools/ghidra/inventory.py seed): a start
+//     inside an existing function splits it; each split function's body is re-flowed
+//     once all starts exist. Names, types and comments are kept.
+//       -process main.nso -noanalysis -postScript SeedFunctionStarts.java <starts.tsv>
+//
+// Starts that cannot become functions (an address holding defined data, an
+// undecodable instruction) are listed for review, as are functions the analysis
+// created where the file has no start: those are never removed here.
 // @category mhgu-decomp
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.TreeSet;
 
+import ghidra.app.cmd.function.CreateFunctionCmd;
 import ghidra.app.script.GhidraScript;
 import ghidra.program.model.address.Address;
 import ghidra.program.model.listing.Function;
-import ghidra.program.model.mem.Memory;
+import ghidra.program.model.listing.FunctionIterator;
 import ghidra.program.model.mem.MemoryBlock;
-import ghidra.program.model.reloc.Relocation;
 
 public class SeedFunctionStarts extends GhidraScript {
 
-    private static final int R_ARM_RELATIVE = 23;
+    private static final int REPORT_LIMIT = 40;
 
     @Override
     public void run() throws Exception {
-        Memory mem = currentProgram.getMemory();
-        Address base = currentProgram.getMinAddress();
+        String[] args = getScriptArgs();
+        if (args.length < 1) {
+            printerr("usage: SeedFunctionStarts.java <starts.tsv>");
+            return;
+        }
+        TreeSet<Address> starts = readStarts(new File(args[0]));
+        println("starts in file: " + starts.size());
 
-        TreeSet<Address> exidx = collectExidx(mem, base);
-        TreeSet<Address> relocs = collectRelocTargets(mem);
-
-        TreeSet<Address> all = new TreeSet<>(exidx);
-        all.addAll(relocs);
-        int onlyReloc = all.size() - exidx.size();
-        println(String.format("exidx starts: %d, reloc targets: %d, union: %d (%d only from relocs)",
-            exidx.size(), relocs.size(), all.size(), onlyReloc));
-
-        int created = 0, existed = 0, failed = 0;
-        monitor.initialize(all.size());
+        int created = 0, existed = 0;
+        List<String> failed = new ArrayList<>();
+        Set<Function> split = new LinkedHashSet<>();
+        monitor.initialize(starts.size());
         monitor.setMessage("Seeding function starts");
-        for (Address a : all) {
+        for (Address a : starts) {
             monitor.checkCancelled();
             monitor.incrementProgress(1);
             if (getFunctionAt(a) != null) {
                 existed++;
                 continue;
             }
-            if (getInstructionAt(a) == null) {
+            Function containing = getFunctionContaining(a);
+            if (getInstructionAt(a) == null && getDataAt(a) == null) {
                 disassemble(a);
             }
-            Function f = createFunction(a, null);
-            if (f != null) {
-                created++;
-            }
-            else {
-                failed++;
-            }
-        }
-        println(String.format("created %d, already present %d, failed %d", created, existed, failed));
-    }
-
-    // MOD0 layout (offsets relative to MOD0 itself): magic, dynamic, bss_start,
-    // bss_end, eh_frame_hdr_start, eh_frame_hdr_end, module_object.
-    private TreeSet<Address> collectExidx(Memory mem, Address base) throws Exception {
-        TreeSet<Address> out = new TreeSet<>();
-        Address mod0 = base.add(mem.getInt(base.add(4)) & 0xffffffffL);
-        if (mem.getInt(mod0) != 0x30444f4d) { // "MOD0"
-            printerr("MOD0 header not found at " + mod0 + "; skipping .ARM.exidx");
-            return out;
-        }
-        Address start = mod0.add(mem.getInt(mod0.add(16)));
-        Address end = mod0.add(mem.getInt(mod0.add(20)));
-        println(".ARM.exidx: " + start + " - " + end);
-
-        for (Address e = start; e.compareTo(end) < 0; e = e.add(8)) {
-            int word = mem.getInt(e);
-            int off = (word << 1) >> 1; // PREL31, sign-extended
-            Address target = e.add(off);
-            if (isExecutable(mem, target)) {
-                out.add(target);
-            }
-        }
-        return out;
-    }
-
-    private TreeSet<Address> collectRelocTargets(Memory mem) throws Exception {
-        TreeSet<Address> out = new TreeSet<>();
-        java.util.Map<Integer, Integer> types = new java.util.TreeMap<>();
-        var it = currentProgram.getRelocationTable().getRelocations();
-        while (it.hasNext()) {
-            Relocation r = it.next();
-            types.merge(r.getType(), 1, Integer::sum);
-            if (r.getType() != R_ARM_RELATIVE) {
+            if (getInstructionAt(a) == null) {
+                failed.add(a + (getDataAt(a) != null ? " (defined data)" : " (no instruction)"));
                 continue;
             }
-            MemoryBlock src = mem.getBlock(r.getAddress());
-            if (src == null || src.isExecute()) {
-                continue; // only pointers stored in data count
+            Function f = createFunction(a, null);
+            if (f == null) {
+                failed.add(a + " (createFunction failed)");
+                continue;
             }
-            long value = mem.getInt(r.getAddress()) & 0xffffffffL;
-            Address target = r.getAddress().getNewAddress(value);
-            if ((value & 3) == 0 && isExecutable(mem, target)) {
-                out.add(target);
+            created++;
+            if (containing != null) {
+                split.add(containing);
             }
         }
-        println("relocation types seen (type=count): " + types);
-        return out;
+
+        monitor.initialize(split.size());
+        monitor.setMessage("Re-flowing split functions");
+        for (Function f : split) {
+            monitor.checkCancelled();
+            monitor.incrementProgress(1);
+            if (!f.isDeleted()) {
+                CreateFunctionCmd.fixupFunctionBody(currentProgram, f, monitor);
+            }
+        }
+
+        List<String> unsupported = new ArrayList<>();
+        FunctionIterator it = currentProgram.getFunctionManager().getFunctions(true);
+        while (it.hasNext()) {
+            Function f = it.next();
+            Address ep = f.getEntryPoint();
+            MemoryBlock b = getMemoryBlock(ep);
+            if (f.isExternal() || b == null || !b.isExecute()) {
+                continue;
+            }
+            if (!starts.contains(ep) && ep.compareTo(starts.last()) <= 0) {
+                unsupported.add(ep.toString());
+            }
+        }
+
+        println(String.format("created %d, already present %d, failed %d, split %d",
+            created, existed, failed.size(), split.size()));
+        report("failed starts", failed);
+        report("functions with no start in the file (review; not removed)", unsupported);
     }
 
-    private static boolean isExecutable(Memory mem, Address a) {
-        MemoryBlock b = mem.getBlock(a);
-        return b != null && b.isExecute() && b.isInitialized();
+    private void report(String what, List<String> items) {
+        if (items.isEmpty()) {
+            return;
+        }
+        println(what + ": " + items.size());
+        for (int i = 0; i < Math.min(items.size(), REPORT_LIMIT); i++) {
+            println("  " + items.get(i));
+        }
+        if (items.size() > REPORT_LIMIT) {
+            println("  ...");
+        }
+    }
+
+    private TreeSet<Address> readStarts(File f) throws Exception {
+        TreeSet<Address> out = new TreeSet<>();
+        try (BufferedReader in = new BufferedReader(new FileReader(f))) {
+            String header = in.readLine();
+            if (header == null || !header.startsWith("addr\tevidence")) {
+                throw new IllegalArgumentException(f + ": not a starts.tsv (header " + header + ")");
+            }
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.isEmpty()) {
+                    continue;
+                }
+                out.add(toAddr(Long.parseLong(line.substring(0, line.indexOf('\t')), 16)));
+            }
+        }
+        return out;
     }
 }

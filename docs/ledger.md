@@ -142,13 +142,10 @@ between them stay in larger `D_<addr>` entries until evidence splits them, throu
 No single source lists every function (see
 [binary.md](binary.md#function-boundaries)). Boundaries are built in four steps:
 
-1. **Collect starts from the binary.** The union of `.ARM.exidx` starts,
-   `R_ARM_RELATIVE` targets in `.text`, `bl` targets, tail-branch targets, exported
-   `.dynsym` symbols, and function addresses computed in code from PC-relative pool
-   offsets. Branches and computed
-   addresses count only from code reached in step 2, because literal-pool words can
-   decode as instructions.
-2. **Seed Ghidra with the starts** before auto-analysis, so it creates a function at
+1. **Collect starts from the binary** (`tools/nso/function_starts.py`): the evidence
+   in [binary.md](binary.md#function-boundaries), written to
+   `baserom/work/starts/starts.tsv`, one row per start with its evidence.
+2. **Seed Ghidra with the starts** (`inventory.py seed`), so it creates a function at
    each one and follows the code from there to find bodies and ends.
 3. **Account for every byte.** Between one start and the next, every byte is an
    instruction reached from that start, a literal-pool word it references, or
@@ -179,32 +176,34 @@ address is a split.
 
 ### Ghidra inventory
 
-`inventory.sh` runs `InventoryExport.java` and writes deterministic TSVs to
-`baserom/work/inventory/`.
+`inventory.py` drives the project's annotated program, `mhgu-decomp:/main.nso` (see
+[symbols.md](symbols.md)). It never imports or re-analyses it.
 
 ```sh
-inventory.sh              # reuse the cached analysis
-inventory.sh --reanalyze  # run full auto-analysis first
+python3 tools/ghidra/inventory.py         # export, read-only
+python3 tools/ghidra/inventory.py seed    # back up the project, then apply starts.tsv
 ```
 
-- The first run imports the executable and runs full auto-analysis (about 30 minutes).
-  Later runs open the cached program read-only and only re-run the export.
-- `--reanalyze` is needed once if the project was imported without analysis; an
-  unanalysed program has no functions.
-- `GHIDRA_HOME`, `INV_WORK` and `PROGRAM` override the defaults.
-  `GHIDRA_HEADLESS_MAXMEM` defaults to `8G`.
+- `export` runs `InventoryExport.java` and writes deterministic TSVs to
+  `baserom/work/inventory/`. It fails when the export holds no function.
+- `seed` copies the project to `baserom/ghidra/backups/<project>-<time>/`, then runs
+  `SeedFunctionStarts.java` with `starts.tsv`: a start inside an existing function
+  splits it, and the split function's body is re-flowed. Names and types are kept.
+  Starts it cannot apply, and functions with no start in the file, are listed in
+  `baserom/work/starts/seed.log` for review; none is removed.
+- Ghidra must not have the project open. `GHIDRA_HOME` and `GHIDRA_HEADLESS_MAXMEM`
+  (default `8G`) are read from the environment; `--project-dir`, `--project`,
+  `--program`, `--out` and `--starts` override the defaults.
 
-| File | Content | Columns |
-| --- | --- | --- |
-| `inventory.tsv` | Cut-point candidates | `addr kind size name block class source name_class thunk entry exported noncontig` |
-| `inventory.nested.tsv` | Reference-only symbols | `addr kind name block source name_class parent` |
-| `inventory.gaps.tsv` | Initialized bytes claimed by no function or data | `block class addr size` |
+| `inventory.tsv` | Cut-point candidates | `addr kind size name block block_class thunk entry exported noncontig` |
+| `inventory.nested.tsv` | Reference-only symbols | `addr kind name block parent` |
+| `inventory.gaps.tsv` | Initialized bytes claimed by no function or data | `block block_class addr size` |
 | `inventory.externals.tsv` | Imports, parsed from `.dynsym` | `name bind` |
-| `inventory.blocks.tsv` | Memory-block extents | `block class addr size` |
+| `inventory.blocks.tsv` | Memory-block extents | `block block_class addr size` |
 
 Export rules:
 
-- **Block class.** `content` blocks are the game image (`.text`, `.rodata`,
+- **Block class** (`block_class`). `content` blocks are the game image (`.text`, `.rodata`,
   `.rodata.1`, `.data`, `.data.1`, `.bss`) and are the only ones that feed the
   denominator. `metadata` blocks are the dynamic-linking structures the loader builds
   (`.dynstr`, `.dynsym`, `.rel.dyn`, `.rel.plt`, `.hash`, `.gnu.hash`, `.dynamic`,
@@ -212,9 +211,11 @@ Export rules:
   loader's synthetic `EXTERNAL` block is skipped.
 - **Function discovery.** Unseeded, Ghidra finds functions by following calls from
   code it already knows, so a function reached only through a pointer stays in a
-  gap. It can also fold a tail-called function into its caller's body, so a
-  non-contiguous body is never trusted as a boundary. The function starts from
-  [Function boundaries](#function-boundaries) seed it.
+  gap. It can also fold a tail-called function into its caller's body. The function
+  starts from [Function boundaries](#function-boundaries) seed it.
+- **Function size** is the contiguous range of the body that holds the entry point.
+  Ghidra's first-to-last-instruction span is not exported: for a non-contiguous body
+  it overlaps other code. `noncontig` flags those bodies.
 - **Cut points.** Functions in executable blocks, and top-level data in non-executable
   blocks. Data inside `.text` (literal pools, jump tables) goes to the nested file.
 - **Gaps** cover initialized blocks only. The ledger fills `content` gaps outside
@@ -223,13 +224,12 @@ Export rules:
 - **Externals** come from `.dynsym` directly. Ghidra demangles external symbols during
   analysis, and only the dynamic string table keeps the exact mangled name, which also
   pins the signature.
-- **`name_class`** is `discovered` when `Symbol.getSource()` is `IMPORTED` or
-  `USER_DEFINED`, otherwise `generated`. It is never derived from the `FUN_`/`DAT_`
-  prefix, which reflects Ghidra's inference and can change between analysis runs.
+- **Names** are Ghidra's, namespace-qualified, for reference only. The ledger takes
+  names and their `name_src` from the symbol pipeline and the binary.
 - **One row per symbol.** Aliases are resolved when the ledger is built, not in the
   export.
-- **Determinism.** Output depends only on Ghidra 12.1.2, the Switch Loader and the
-  executable. Two runs over the same inputs are byte-identical.
+- **Determinism.** Output depends only on Ghidra 12.1.2 and the state of the
+  program. Two runs over the same program are byte-identical.
 
 Known gaps in the export: data is found only where something references it, so
 computed-offset tables can be missed; struct and array components are not
