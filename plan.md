@@ -9,6 +9,10 @@ only what is not done or not decided yet.
       the names and class attribution from the symbol pipeline: game / MT Framework /
       sdk / oss / unknown, source files grouped by static initializer (one per file;
       the game has no Capcom source paths in its strings).
+      > **Decided (2026-12-03):** `class` is replaced by `origin`: `game`, `mt`, a
+      > library id (`nex`, `pia`, `curl`, …) or `unknown`, following BotW and Odyssey;
+      > no separate sdk/oss split. Virtual-slot names stay `func_` placeholders until
+      > they can be mangled exactly. The classifier comes before the rebuild.
 - [x] Delete all current `src/**/*.cpp` and the old attempt backlog (`baserom/work/attempts/`, `baserom/work/nearmiss/`).
 - [ ] Revise `tools/`: keep the survivors, remove the retired subsystems, and add the
       new tooling (see [Tools revision](#tools-revision) and [docs/tools.md](docs/tools.md)).
@@ -182,6 +186,9 @@ One at a time, before the ledger rebuild: read the tool, decide keep, rewrite or
       (15.3 MB) still have Ghidra's default name and 2,597 a `func_<addr>`
       placeholder: the classification shows how much of that is game code with no
       donor
+      > **Decided (2026-12-03):** this sets the ledger's `origin` (see the Restart
+      > note). Library units come from Odyssey's file list by name (`lib_units.py`),
+      > spread by link order.
 - [x] MHXX 3DS cartridge extracted (`ctr_extract.py`): retail modules import
       anonymously, so it has no game names. Kept only as a possible armcc bridge
 

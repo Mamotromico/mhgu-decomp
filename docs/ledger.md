@@ -33,16 +33,19 @@ Binary facts referred to here (blocks, `.ARM.exidx`, PLT and GOT) are in
 | `name_src` | `binary`, `donor`, `guess`, `generated` | Where the name came from (see [Name sources](#name-sources)) |
 | `bind` | `GLOBAL`, `WEAK`, `LOCAL`, empty | Linkage once known; empty means unknown |
 | `size` | bytes | Partition size (see [Size and extent](#size-and-extent)); empty for externals |
-| `class` | `game`, `sdk`, `oss`, `unknown` | Whose code it is (see [architecture.md](architecture.md#classification)) |
+| `origin` | `game`, `mt`, a library id, `unknown` | Whose code it is (see [architecture.md](architecture.md#origin)) |
 | `unit` | empty, `<module>/`, `<module>/<file>` | Where the entry belongs in `src/` (see [Units](#units)) |
 | `decompiled` | `true`, `false` | Whether the entry is in `src/` |
 
 ```text
-addr      kind      name           name_src   bind    size  class  unit           decompiled
-60501848  function  func_60501848  generated          92    game   nEnemy/cEm001  false
-6172f120  data      D_6172f120     generated          48    game                  false
-          external  _ZN2nn2os…     binary     GLOBAL        sdk                   false
+addr      kind      name           name_src   bind    size  origin  unit           decompiled
+60501848  function  func_60501848  generated          92    game    nEnemy/cEm001  false
+6172f120  data      D_6172f120     generated          48    mt                     false
+          external  _ZN2nn2os…     binary     GLOBAL        nnsdk                  false
 ```
+
+A library id is a short lowercase name (`nnsdk`, `nex`, `pia`, `curl`); an external's
+origin is the library that provides it.
 
 An entry's block follows from its address and the block table (the inventory's
 `inventory.blocks.tsv`, see [binary.md](binary.md#memory-map)); it is not stored.
@@ -94,6 +97,8 @@ is never replaced. Elsewhere, a donor name takes priority.
 - The `wip/` path uses the module: `wip/nEnemy/func_<addr>.cpp`, or
   `wip/unassigned/` when `unit` is empty.
 - An entry with `decompiled` `true` has a full translation-unit path.
+- Library entries use the library's own build tree, as Odyssey's file list does
+  (`nex/Externals/curl/lib/url`).
 
 ### State
 
@@ -305,9 +310,9 @@ record per line.**
 
 ## Progress
 
-Progress is reported over game-classified code. The denominator is every `game`
-entry with bytes, of any kind except `external`; `sdk`, `oss` and `unknown` entries
-stay out until classified as game. An alias or zero-size entry counts in neither the
+Progress is reported over Capcom's code. The denominator is every `game` and `mt`
+entry with bytes, of any kind except `external`, reported together and per origin;
+library and `unknown` entries stay out. An alias or zero-size entry counts in neither the
 numerator nor the denominator. Functions are the headline; all counted kinds are
 reported alongside.
 

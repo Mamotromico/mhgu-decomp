@@ -296,10 +296,10 @@ Consequences:
 A bare `__LINE__` without `__FILE__` would leave no string behind. There is no
 evidence of one, and re-gating would catch any layout dependence.
 
-## Classification signals
+## Origin signals
 
-The ledger's classification (game / sdk / oss / unknown, see
-[architecture.md](architecture.md)) draws on these facts:
+The ledger's `origin` (see [architecture.md](architecture.md#origin)) draws on these
+facts:
 
 - SDK build-path strings and version tags
 - the NEX assert paths

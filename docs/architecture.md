@@ -15,7 +15,7 @@ pia, Nintendo's libcurl port, and libc/libc++ support code. The `nn::` service A
 are imported from separate modules and are not part of the executable. See
 [binary.md](binary.md) for the inventory.
 
-Library code is classified and excluded from the progress denominator. It is filled
+Library code is attributed to its library and excluded from the progress denominator. It is filled
 in from outside sources, in this order:
 
 1. **Open components** (curl, libc++): the upstream source at the identified version,
@@ -28,13 +28,17 @@ in from outside sources, in this order:
 The current definition of done is a per-function byte match on game code. A
 full-binary link is a later goal.
 
-### Classification
+### Origin
 
-Every ledger entry is classified as **game**, **sdk**, **oss** or **unknown**. The
-classification decides what counts toward progress and what enters the decompilation
-queue. It is derived from SDK build-path strings and version tags, assert-path
-strings, `__LINE__`-carrying call sites and imported symbol names (see
-[binary.md](binary.md)).
+Every ledger entry records whose code it is: **`game`** (MHGU's own code), **`mt`** (MT
+Framework, Capcom's engine), the id of the library it comes from (`nex`, `pia`,
+`curl`, …), or **`unknown`**. `game` and `mt` are Capcom's code and count toward
+progress; keeping them apart gives per-layer progress and lets other MT Framework
+projects reuse the `mt` attribution. Library code follows the community convention
+(BotW, Odyssey): it is attributed to the library that ships it, and its `unit`
+mirrors that library's build tree, whatever its licence. Origin is derived from
+recovered names, link order, build-path strings and version tags, assert paths and
+calls (see [binary.md](binary.md#origin-signals)).
 
 ## How it fits together
 

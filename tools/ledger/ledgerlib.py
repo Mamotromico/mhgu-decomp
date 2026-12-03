@@ -5,15 +5,15 @@ tools can disagree about what an entry means or what counts (``docs/ledger.md``)
 
 Schema (``docs/ledger.md``, Schema)::
 
-    addr  kind  name  name_src  bind  size  class  unit  decompiled
+    addr  kind  name  name_src  bind  size  origin  unit  decompiled
 
 Entries are keyed by ``addr``; externals have no address and are keyed by ``name``.
 An entry's block is not stored: it follows from its address and the block table,
 which is ``inventory.blocks.tsv`` from the Ghidra inventory (``read_blocks``).
 
-Progress (``docs/ledger.md``, Progress) counts game code only::
+Progress (``docs/ledger.md``, Progress) counts Capcom's code only::
 
-    counted(e)    := kind != external and class == game and size > 0 and not alias
+    counted(e)    := kind != external and origin in (game, mt) and size > 0 and not alias
     decompiled(e) := counted(e) and e.decompiled == true
 
 ``is_alias`` is a placeholder returning false until aliases are settled.
@@ -40,13 +40,16 @@ DEFAULT_BLOCKS = REPO / "baserom" / "work" / "inventory" / "inventory.blocks.tsv
 
 # --- schema ---------------------------------------------------------------------------
 
-LEDGER_COLUMNS = ["addr", "kind", "name", "name_src", "bind", "size", "class", "unit",
+LEDGER_COLUMNS = ["addr", "kind", "name", "name_src", "bind", "size", "origin", "unit",
                   "decompiled"]
 
 KINDS = ("function", "data", "vtable", "typeinfo", "external")
 NAME_SOURCES = ("binary", "donor", "guess", "generated")
 BINDS = ("GLOBAL", "WEAK", "LOCAL", "")
-CLASSES = ("game", "sdk", "oss", "unknown")
+# ``origin``: Capcom's code, ``unknown``, or a library id (``nex``, ``pia``, ``curl``).
+CAPCOM_ORIGINS = ("game", "mt")
+UNKNOWN_ORIGIN = "unknown"
+LIBRARY_ID_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 DECOMPILED_VALUES = ("true", "false")
 
 # Kinds with an address; ``external`` is the only one without.
@@ -58,6 +61,15 @@ UNIT_SEGMENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 class LedgerError(Exception):
     pass
+
+
+def is_origin(value: str) -> bool:
+    """``game``, ``mt``, ``unknown``, or a lowercase library id."""
+    return bool(LIBRARY_ID_RE.match(value))
+
+
+def is_library(origin: str) -> bool:
+    return is_origin(origin) and origin not in CAPCOM_ORIGINS + (UNKNOWN_ORIGIN,)
 
 
 def is_address(value: str) -> bool:
@@ -264,13 +276,13 @@ def is_alias(e: dict) -> bool:
 
 
 def marked_decompiled(e: dict) -> bool:
-    """The entry's ``decompiled`` column: it is in ``src/``, whatever its class."""
+    """The entry's ``decompiled`` column: it is in ``src/``, whatever its origin."""
     return e["decompiled"] == "true"
 
 
 def counted(e: dict) -> bool:
-    """In the progress denominator: game code with bytes, not an alias."""
-    return (e["kind"] != "external" and e["class"] == "game"
+    """In the progress denominator: Capcom's code with bytes, not an alias."""
+    return (e["kind"] != "external" and e["origin"] in CAPCOM_ORIGINS
             and not is_zero_size(e) and not is_alias(e))
 
 
@@ -281,26 +293,31 @@ def decompiled(e: dict) -> bool:
 
 def progress(entries: Iterable[dict],
              extent: Callable[[dict], int] | None = None) -> dict:
-    """Counts and bytes of counted and decompiled entries: functions, and all kinds.
+    """Counts and bytes of counted and decompiled entries.
 
-    Bytes are the partition ``size`` unless ``extent`` gives a verified extent per
-    entry (``docs/ledger.md``, Size and extent).
+    Keyed ``all`` (Capcom's code), ``game`` and ``mt``; each holds a ``functions`` and an
+    ``entries`` (all kinds) bucket. Bytes are the partition ``size`` unless ``extent``
+    gives a verified extent per entry (``docs/ledger.md``, Size and extent).
     """
     measure = extent or (lambda e: int(e["size"]))
-    out = {scope: {"total": 0, "decompiled": 0, "total_bytes": 0, "decompiled_bytes": 0}
-           for scope in ("functions", "all")}
+
+    def bucket() -> dict:
+        return {"total": 0, "decompiled": 0, "total_bytes": 0, "decompiled_bytes": 0}
+
+    out = {origin: {"functions": bucket(), "entries": bucket()}
+           for origin in ("all",) + CAPCOM_ORIGINS}
     for e in entries:
         if not counted(e):
             continue
         size = measure(e)
         done = marked_decompiled(e)
-        for scope in ("functions", "all"):
-            if scope == "functions" and e["kind"] != "function":
-                continue
-            bucket = out[scope]
-            bucket["total"] += 1
-            bucket["total_bytes"] += size
-            if done:
-                bucket["decompiled"] += 1
-                bucket["decompiled_bytes"] += size
+        scopes = ["entries"] + (["functions"] if e["kind"] == "function" else [])
+        for origin in ("all", e["origin"]):
+            for scope in scopes:
+                b = out[origin][scope]
+                b["total"] += 1
+                b["total_bytes"] += size
+                if done:
+                    b["decompiled"] += 1
+                    b["decompiled_bytes"] += size
     return out

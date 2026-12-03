@@ -19,19 +19,28 @@ from ledgerlib import LedgerError
 
 
 def entry(addr="60000000", kind="function", name=None, name_src="generated", bind="",
-          size="4", class_="game", unit="", decompiled="false") -> dict:
+          size="4", origin="game", unit="", decompiled="false") -> dict:
     if name is None:
         name = L.placeholder_name(kind, addr) if kind != "external" else "_Zext"
     if kind == "external":
         addr, size = "", ""
     return {"addr": addr, "kind": kind, "name": name, "name_src": name_src, "bind": bind,
-            "size": size, "class": class_, "unit": unit, "decompiled": decompiled}
+            "size": size, "origin": origin, "unit": unit, "decompiled": decompiled}
 
 
 class SchemaTests(unittest.TestCase):
     def test_columns_follow_the_documented_schema(self):
         self.assertEqual(L.LEDGER_COLUMNS, ["addr", "kind", "name", "name_src", "bind",
-                                            "size", "class", "unit", "decompiled"])
+                                            "size", "origin", "unit", "decompiled"])
+
+    def test_origins(self):
+        for origin in ("game", "mt", "unknown", "nex", "nnsdk", "lib_c2"):
+            self.assertTrue(L.is_origin(origin), origin)
+        for origin in ("", "NEX", "9lib", "a-b"):
+            self.assertFalse(L.is_origin(origin), origin)
+        self.assertTrue(L.is_library("curl"))
+        self.assertFalse(L.is_library("mt"))
+        self.assertFalse(L.is_library("unknown"))
 
     def test_addresses(self):
         self.assertTrue(L.is_address("6000abcd"))
@@ -74,9 +83,9 @@ class ReadWriteTests(unittest.TestCase):
 
     def test_write_is_canonical_and_reads_back(self):
         entries = [entry(kind="external", name="_Zb", name_src="binary", bind="GLOBAL",
-                         class_="sdk"),
+                         origin="nnsdk"),
                    entry("60000024"), entry("60000000", name='quote"d'),
-                   entry(kind="external", name="_Za", name_src="binary", class_="sdk")]
+                   entry(kind="external", name="_Za", name_src="binary", origin="nnsdk")]
         L.write_entries(self.path, entries)
         got = L.read_entries(self.path)
         self.assertEqual([L.entry_key(e) for e in got],
@@ -98,7 +107,7 @@ class ReadWriteTests(unittest.TestCase):
 
     def test_set_fields_rewrites_only_its_line(self):
         L.write_entries(self.path, [entry("60000000"), entry("60000004"),
-                                    entry(kind="external", name="_Zx", class_="sdk")])
+                                    entry(kind="external", name="_Zx", origin="nnsdk")])
         before = self.path.read_text().splitlines()
         changed = L.set_fields(self.path, "60000004",
                                {"decompiled": "true", "unit": "nEnemy/cEm001"})
@@ -109,7 +118,7 @@ class ReadWriteTests(unittest.TestCase):
 
     def test_set_fields_finds_externals_by_name(self):
         L.write_entries(self.path, [entry("60000000"),
-                                    entry(kind="external", name="_Zx", class_="sdk")])
+                                    entry(kind="external", name="_Zx", origin="nnsdk")])
         self.assertEqual(L.set_fields(self.path, "_Zx", {"bind": "WEAK"}), ["bind"])
         self.assertEqual(L.read_entries(self.path)[1]["bind"], "WEAK")
 
@@ -146,34 +155,38 @@ class BlockTests(unittest.TestCase):
 
 
 class ProgressTests(unittest.TestCase):
-    def test_only_game_entries_with_bytes_count(self):
+    def test_only_capcom_entries_with_bytes_count(self):
         self.assertTrue(L.counted(entry()))
+        self.assertTrue(L.counted(entry(origin="mt")))
         self.assertTrue(L.counted(entry(kind="vtable", addr="6172f000")))
-        self.assertFalse(L.counted(entry(class_="sdk")))
-        self.assertFalse(L.counted(entry(class_="unknown")))
+        self.assertFalse(L.counted(entry(origin="nex")))
+        self.assertFalse(L.counted(entry(origin="unknown")))
         self.assertFalse(L.counted(entry(size="0")))
-        self.assertFalse(L.counted(entry(kind="external", class_="game")))
+        self.assertFalse(L.counted(entry(kind="external", origin="game")))
 
     def test_decompiled_needs_counted(self):
         self.assertTrue(L.decompiled(entry(decompiled="true")))
         self.assertFalse(L.decompiled(entry(decompiled="false")))
-        sdk = entry(class_="sdk", decompiled="true")
-        self.assertTrue(L.marked_decompiled(sdk))
-        self.assertFalse(L.decompiled(sdk))
+        lib = entry(origin="curl", decompiled="true")
+        self.assertTrue(L.marked_decompiled(lib))
+        self.assertFalse(L.decompiled(lib))
 
     def test_progress_buckets(self):
         entries = [entry("60000000", size="8", decompiled="true"),
-                   entry("60000008", size="4"),
+                   entry("60000008", size="4", origin="mt"),
                    entry("6172f000", kind="data", size="16", decompiled="true"),
-                   entry("60000010", size="100", class_="sdk", decompiled="true"),
-                   entry(kind="external", class_="sdk")]
+                   entry("60000010", size="100", origin="nex", decompiled="true"),
+                   entry(kind="external", origin="nnsdk")]
         p = L.progress(entries)
-        self.assertEqual(p["functions"], {"total": 2, "decompiled": 1,
-                                          "total_bytes": 12, "decompiled_bytes": 8})
-        self.assertEqual(p["all"], {"total": 3, "decompiled": 2,
-                                    "total_bytes": 28, "decompiled_bytes": 24})
+        self.assertEqual(p["all"]["functions"], {"total": 2, "decompiled": 1,
+                                                 "total_bytes": 12, "decompiled_bytes": 8})
+        self.assertEqual(p["all"]["entries"], {"total": 3, "decompiled": 2,
+                                               "total_bytes": 28, "decompiled_bytes": 24})
+        self.assertEqual(p["game"]["entries"]["total"], 2)
+        self.assertEqual(p["mt"]["functions"], {"total": 1, "decompiled": 0,
+                                                "total_bytes": 4, "decompiled_bytes": 0})
         doubled = L.progress(entries, extent=lambda e: 2 * int(e["size"]))
-        self.assertEqual(doubled["all"]["total_bytes"], 56)
+        self.assertEqual(doubled["all"]["entries"]["total_bytes"], 56)
 
 
 if __name__ == "__main__":
