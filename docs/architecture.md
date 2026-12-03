@@ -88,11 +88,11 @@ with no evidence stays unassigned.
 
 Two gates verify the code at different layers.
 
-- **bytegate** (`bytegate.py`) is the inner loop and the authority for
-  every attempt. It compiles one translation unit, extracts the function by symbol,
-  resolves branch and literal-pool relocations from the object, and byte-diffs the
-  result against the reference. The verdict is pure byte math. It also reports
-  closeness (length delta, differing words). Every comparison needs an authoritative
+- **bytegate** (`bytegate.py`) is the authority for every function. It compiles
+  one source file, extracts the function by symbol, resolves branch and literal-pool
+  relocations from the object, and byte-diffs the result against the reference. The
+  verdict is pure byte math, recomputed on every run and never stored. It also reports
+  closeness (length delta, differing words). Every comparison needs the verified
   instruction-plus-pool extent; a missing extent or a length mismatch fails.
 - **viking `check`** (our AArch32 fork of open-ead/viking) is the outer loop. It
   compares the fully linked build instruction by instruction, resolving calls and

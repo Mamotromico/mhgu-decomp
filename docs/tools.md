@@ -81,7 +81,7 @@ Creating, correcting, checking and reporting the ledger. See [ledger.md](ledger.
 
 | Tool | Purpose | Status |
 | --- | --- | --- |
-| `bytegate.py` | Per-function byte gate: compiles one translation unit, resolves relocations, byte-diffs against the reference. The authority for every attempt. | Active; interface moves to the new ledger and `wip/` |
+| `bytegate.py` | Per-function byte gate: `bytegate.py SOURCE [ADDR]` compiles one file (a `wip/` file names its address), resolves relocations, and byte-diffs the function's verified extent (inventory span plus pool words) against the reference. Prints the verdict and never stores it; `--report` writes JSON. The only authority on a match. | Active |
 | `disasm.py` | Decodes the differing instructions of a gate mismatch with devkitARM's objdump, for the report. | Active |
 | `revalidate.py` | Re-gates every decompiled function under a given compiler profile and reports any that stop matching. The gate for a pin change. | Active |
 | `linkcheck.py` | Assembles the reconstructed image by byte substitution and compares it to the original. | Under review (viking) |

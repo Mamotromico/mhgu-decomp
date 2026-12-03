@@ -1,12 +1,12 @@
-"""Regression tests for the byte gate's comparison rule.
+"""Tests for the byte gate's pure parts: the comparison rule, relocation resolution, the
+fail-closed rule for unverified sites, the extent, and the JSON report.
 
-The rule this pins down is the fix for the partition-vs-body defect: the ledger's ``size``
-is the block *partition* (bytes to the next cut point), which over-covers a function whose
-trailing region was never cut (``func_601a72e4``/``new_b``: a 60 B body in a 1368 B
-partition). ``compare_body`` requires the authoritative instruction-plus-pool extent, treats the
-partition and reference block as bounds, and rejects truncated or omitted-pool candidates.
+The ledger's ``size`` is a partition (bytes to the next entry), which over-covers a function
+followed by an uncut region (a 60 B body in a 1368 B partition, below). ``compare_body``
+compares exactly the verified instruction-plus-pool extent, treats the partition and the
+reference as bounds, and rejects truncated or omitted-pool candidates.
 
-Pure-function tests only — no clang, no Ghidra, no ledger, no binary. Run with::
+No clang, no Ghidra, no real ledger, no binary. Run with::
 
     python3 tests/ledger/test_bytegate.py
 """
@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools" / "ledger")
 
 import bytegate
 import gotmap
-import refcache
 from bytegate import (
     branch_addresses,
     compare_body,
@@ -32,6 +31,7 @@ from bytegate import (
     gate_result,
     ledger_addresses,
     pool_slots,
+    refuse_unverified,
     resolve_branches,
     resolve_pools,
     resolve_relocations,
@@ -56,7 +56,7 @@ class CompareBodyTests(unittest.TestCase):
         self.assertEqual(status, "match")
 
     def test_exact_body_in_over_covering_partition_matches(self):
-        # new_b's shape: a 60 B body in a 1368 B partition.
+        # A 60 B body in a 1368 B partition: the partition is only a bound.
         body = self.original(60)
         ok, ref, status = compare_body(body, self.BLOCK, self.OFF, 1368, 60)
         self.assertTrue(ok)
@@ -71,7 +71,7 @@ class CompareBodyTests(unittest.TestCase):
         self.assertEqual(len(ref), 60)
         self.assertEqual(status, "mismatch")
 
-    def test_candidate_longer_than_partition_is_a_length_mismatch(self):
+    def test_candidate_longer_than_the_extent_is_a_length_mismatch(self):
         body = self.original(200)
         ok, _ref, status = compare_body(body, self.BLOCK, self.OFF, 100, 100)
         self.assertFalse(ok)
@@ -132,11 +132,54 @@ class CompareBodyTests(unittest.TestCase):
         self.assertEqual(status, "body-length")
 
 
+class RefuseUnverifiedTests(unittest.TestCase):
+    """A verdict that rests on an unverified relocation site is never a match."""
+
+    REF = bytes(range(16))
+    SITE = [(4, "+0x4: callee has no ledger address")]
+
+    def with_word(self, off: int) -> bytes:
+        cand = bytearray(self.REF)
+        cand[off] ^= 0xFF
+        return bytes(cand)
+
+    def test_no_unverified_site_keeps_the_verdict(self):
+        self.assertEqual(refuse_unverified(True, "match", self.REF, self.REF, []),
+                         (True, "match"))
+
+    def test_a_raw_match_with_an_unverified_site_is_refused(self):
+        self.assertEqual(refuse_unverified(True, "match", self.REF, self.REF, self.SITE),
+                         (False, "unverified-reloc"))
+
+    def test_a_difference_only_at_the_site_is_unverified(self):
+        cand = self.with_word(4)
+        self.assertEqual(refuse_unverified(False, "mismatch", cand, self.REF, self.SITE),
+                         (False, "unverified-reloc"))
+
+    def test_a_difference_elsewhere_stays_a_mismatch(self):
+        cand = self.with_word(8)
+        self.assertEqual(refuse_unverified(False, "mismatch", cand, self.REF, self.SITE),
+                         (False, "mismatch"))
+
+    def test_a_length_mismatch_keeps_its_status(self):
+        self.assertEqual(refuse_unverified(False, "body-length", self.REF[:8], self.REF,
+                                           self.SITE), (False, "body-length"))
+
+    def test_differences_past_the_report_cap_still_count(self):
+        # 17 unverified sites, plus a real difference in word 17: diff_words alone would
+        # stop at 16 words and miss it.
+        ref = bytes(4 * 18)
+        cand = bytes([0xFF]) * (4 * 18)
+        sites = [(4 * i, "site") for i in range(17)]
+        self.assertEqual(refuse_unverified(False, "mismatch", cand, ref, sites),
+                         (False, "mismatch"))
+
+
 class GateResultTests(unittest.TestCase):
-    """The machine-readable result the near-miss bank consumes."""
+    """The machine-readable result written by ``--report``."""
 
     def result(self, cand, ref, ok=True, status="match", body=60, partition=1368):
-        return gate_result("main", "601a72e4", "func_601a72e4", cand, ref, ok, status,
+        return gate_result("wip/main/func_601a72e4.cpp", "601a72e4", "func_601a72e4", cand, ref, ok, status,
                            body, partition, has_reloc=False)
 
     def test_exact_match_has_no_divergences(self):
@@ -155,17 +198,8 @@ class GateResultTests(unittest.TestCase):
         self.assertEqual(r["diff_count"], 0)
         self.assertEqual((r["cand_len"], r["ref_len"]), (4, 6))
 
-    def test_gate_provenance_is_reported(self):
-        # The ledger records it with verify=match; the loop copies it into the attempt log.
-        raw = self.result(b"abcd", b"abcd")
-        self.assertEqual(raw["gate"], "raw")
-        reloc = gate_result("main", "601a72e4", "func_601a72e4", b"abcd", b"abcd",
-                            True, "match", 60, 1368, has_reloc=True, gate="reloc")
-        self.assertEqual(reloc["gate"], "reloc")
-
     def test_the_comparison_rule_version_is_reported(self):
-        # Every report names the gate rule that judged it, so an attempt record can say
-        # exactly which comparison produced its verdict (bump GATE_VERSION with the rule).
+        # Every report names the gate rule that judged it (bump GATE_VERSION with the rule).
         r = self.result(b"abcd", b"abcd")
         self.assertEqual(r["gate_version"], "bytegate/v4")
 
@@ -174,6 +208,7 @@ class GateResultTests(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertEqual(r["status"], "mismatch")
         self.assertEqual(r["name"], "func_601a72e4")
+        self.assertEqual(r["source"], "wip/main/func_601a72e4.cpp")
 
     def test_reports_the_differing_words(self):
         # The softfp/hardfp shape: one instruction differs in 3 bytes, the next matches.
@@ -193,6 +228,55 @@ class GateResultTests(unittest.TestCase):
         self.assertEqual(len(r["diff_words"]), 16)
         self.assertEqual(r["diff_words"][0], {"offset": 0, "got": "00000000",
                                               "want": "ffffffff"})
+
+
+class SourceAddressTests(unittest.TestCase):
+    def test_the_address_comes_from_a_wip_file_name(self):
+        self.assertEqual(bytegate.address_from_source(Path("wip/m/func_601A72e4.cpp")),
+                         "601a72e4")
+
+    def test_other_names_carry_no_address(self):
+        for name in ("src/nEnemy/cEm001.cpp", "func_601a72e.cpp", "func_601a72eg.cpp",
+                     "func_601a72e4_v2.cpp"):
+            self.assertIsNone(bytegate.address_from_source(Path(name)), name)
+
+
+class VerifiedExtentTests(unittest.TestCase):
+    """The extent is the inventory span plus the pool words it loads, never the partition."""
+
+    LDR_PC_8 = struct.pack("<I", 0xE59F0000)     # ldr r0, [pc, #0]: loads +0x8
+    BX_LR = struct.pack("<I", 0xE12FFF1E)
+
+    def setUp(self):
+        import tempfile
+        self.dir = Path(tempfile.mkdtemp())
+        self.inv = self.dir / "inventory.tsv"
+        self.inv.write_text("addr\tkind\tsize\tname\n"
+                            "60000000\tfunction\t8\tf\n"
+                            "60000100\tdata\t4\tD_60000100\n")
+        self.text = self.LDR_PC_8 + self.BX_LR + b"\xaa" * 4 + bytes(0x200)
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.dir)
+
+    def test_the_pool_word_extends_the_span(self):
+        self.assertEqual(bytegate.verified_extent(self.text, "60000000", 0x40, self.inv), 12)
+
+    def test_a_missing_row_fails(self):
+        with self.assertRaisesRegex(ValueError, "no function at 60000010"):
+            bytegate.verified_extent(self.text, "60000010", 0x40, self.inv)
+
+    def test_a_data_row_is_not_a_function_span(self):
+        self.assertIsNone(bytegate.inventory_span(self.inv, "60000100"))
+
+    def test_a_pool_word_beyond_the_partition_fails(self):
+        with self.assertRaises(ValueError):
+            bytegate.verified_extent(self.text, "60000000", 8, self.inv)
+
+    def test_an_unreadable_inventory_fails(self):
+        with self.assertRaisesRegex(ValueError, "cannot read the inventory"):
+            bytegate.verified_extent(self.text, "60000000", 0x40, self.dir / "none.tsv")
 
 
 class ShouldColorTests(unittest.TestCase):
@@ -430,7 +514,7 @@ class BranchAddressesTests(unittest.TestCase):
 
 
 class AttachDisasmTests(unittest.TestCase):
-    """The plan-3.1 decoration: a mismatch report gains the decoded feedback block."""
+    """A mismatch report gains the decoded instructions at each diff site."""
 
     DECODED = {"available": True, "tool": "fake",
                "sites": {"0": {"got": "addcc r0, r0, #1", "want": "addls r0, r0, #1"}},
@@ -440,7 +524,7 @@ class AttachDisasmTests(unittest.TestCase):
                        "branches": [], "pool_words": 0}}
 
     def mismatch_report(self) -> dict:
-        return gate_result("main", "60000000", "f", b"\x01\x00\xa0\x03", b"\x01\x00\xa0\x91",
+        return gate_result("f.cpp", "60000000", "f", b"\x01\x00\xa0\x03", b"\x01\x00\xa0\x91",
                            False, "mismatch", 4, 0x100, False)
 
     def test_the_decode_block_is_added_from_the_diff_words(self):
@@ -468,7 +552,7 @@ class AttachDisasmTests(unittest.TestCase):
 
     def test_gate_result_itself_stays_undecorated(self):
         # The pure comparison rule is unchanged: no disasm key, match or not.
-        match = gate_result("main", "60000000", "f", b"\x01\x00\xa0\x03",
+        match = gate_result("f.cpp", "60000000", "f", b"\x01\x00\xa0\x03",
                             b"\x01\x00\xa0\x03", True, "match", 4, 0x100, False)
         self.assertNotIn("disasm", match)
         self.assertNotIn("disasm", self.mismatch_report())

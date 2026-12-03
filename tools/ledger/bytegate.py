@@ -1,89 +1,71 @@
-"""The byte gate: compile one reconstructed function and compare it to the original.
+"""The byte gate: compile one function and compare it to the original bytes.
 
-This is the Phase-3 per-function claim mechanism (``docs/architecture.md`` →
-*Unmatched-function fallback*, Model C). It is **link-free**: it compiles a single
-translation unit to an object and diffs the one function against the original bytes at its
-ledger address, so matching is independent of "does the whole tree build".
+The gate is the only authority for a match (AGENTS.md, hard rule 5). It is link-free: it
+compiles one translation unit to an object and compares the one function against the
+reference ``.text`` at its ledger address, so a match never depends on the whole tree
+building. Verdicts are printed and optionally reported as JSON; they are never stored
+(``docs/ledger.md`` → *State*).
 
 Pipeline
 --------
-1. Look up the ``(module, addr)`` entry in the committed ledger.
-2. Compile ``src/<module>/<group>.cpp`` with the pinned toolchain (``config/toolchain.json``)
-   and ``-ffunction-sections``, so the function has its own section.
-3. Extract that function's bytes from the ELF32 object (by its defined ``FUNC`` symbol),
-   together with the relocations applied to its own section.
-4. Compare the compiled function body against the original bytes. The reference comes
-   from the cached direct ``.text`` extraction (``tools/ledger/refcache.py``) — a pure
-   NSO slice, no Ghidra. Every function lives in ``.text``.
-5. Optionally ``--update`` the ledger's ``verify`` axis on a match, together with the
-   ``gate`` provenance of that verdict (``raw`` while the comparison is byte-for-byte).
+1. Take the source file and the function's address: given, or read from a
+   ``func_<addr>.cpp`` file name (``wip/<module>/func_<addr>.cpp``, ``docs/workflow.md``).
+2. Look up the ledger entry at that address. Only ``addr``, ``kind``, ``name`` and
+   ``size`` are read.
+3. Compile the file with the pinned toolchain (``config/toolchain.json``) and
+   ``-ffunction-sections``, and extract the function (by its ledger name, or the object's
+   only function) and the relocations against its own section.
+4. Resolve the relocations (below) and compare exactly the function's verified extent
+   against the reference ``.text`` (``refcache.py``, a slice of the NSO).
 
-Body length vs. block partition
--------------------------------
-The ledger's ``size`` is the block **partition** — the bytes up to the next cut point — *not*
-the function body. A partition over-covers its function whenever an unsymbolised region (a
-routine the inventory missed, or an interior literal pool with no cut) sits between this
-function and the next cut. ``func_601a72e4`` (``new_b`` in the PoC) is the canonical case: a
-**60 B body in a 1368 B partition**, because the next cut point is 0x601a783c.
+Extent
+------
+The ledger ``size`` is a partition: the bytes up to the next entry. It over-covers any
+function followed by a region the inventory missed, so it is only an upper bound
+(``docs/ledger.md`` → *Size and extent*). The gate compares the verified extent: the
+inventory's instruction span plus every literal-pool word those instructions load,
+validated by ``refimage.function_extent``. ``--body N`` overrides it. A missing or
+inconsistent extent fails closed, and a candidate of any other length is rejected: a
+matching prefix is never enough.
 
-The gate requires an **authoritative extent** and compares exactly that many bytes. The loop
-derives it from the inventory's instruction span and every reference PC-relative literal-load
-target, including intervening alignment bytes. ``--body N`` supplies that extent directly.
-The ledger partition and reference block are bounds only: a missing or out-of-bounds extent
-fails closed, and a candidate whose length differs is rejected. A matching prefix is never
-sufficient, whether the omitted suffix is code, padding, or a literal pool.
+Relocations
+-----------
+An unlinked branch encodes a placeholder (``0xEAFFFFFE`` for ``b``, ``0xEBFFFFFE`` for
+``bl``); only the relocation names the callee. The gate patches each site with the word
+the linker would have written, from the callee's original address, then compares bytes
+exactly. A wrong callee resolves to a different word and still fails.
 
-Scope: the gate compares generated code against the original with **relocations resolved**
-(stage 2). A branch or call in an unlinked object encodes a target-independent placeholder
-(``0xEAFFFFFE`` for every ``b``, ``0xEBFFFFFE`` for every ``bl``) — the callee's identity lives
-only in the relocation. The gate therefore patches each ``R_ARM_CALL``/``R_ARM_JUMP24`` site
-with the immediate the linker would have produced, using the callee's **original** address from
-the ledger, and then compares bytes exactly. A wrong callee resolves to a different immediate
-and still fails, so this is not a weaker check; it is the comparison a link would have made.
+* **Branch/call** (``R_ARM_CALL``, ``R_ARM_JUMP24``, …): the callee's ledger address or,
+  for an import, its 12-byte PLT stub in ``.text`` (``gotmap.py``).
+* **Literal pool** (``R_ARM_GOT_PREL``): ``GOT(symbol) + addend − P``, the slot taken from
+  the GOT map (an import's slot, or an internal object's slot named by the address it
+  holds).
 
-Fail-closed rule: a function may only claim a match when **every** relocation in its body was
-verified. Two relocation classes are resolved:
-
-* **branch/call** (`R_ARM_CALL`, `R_ARM_JUMP24`, …) — patched with the callee's original
-  address, from the ledger or, for an import, from its PLT stub;
-* **literal pool** (`R_ARM_GOT_PREL`) — patched to `GOT(symbol) + addend − P`, where the addend
-  is the object's own in-place word and `GOT(symbol)` comes from the map (an import's slot, or
-  an internal object's slot named by the address it holds).
-
-Anything else — a jump table, an unnameable symbol, a symbol with no GOT slot — is reported as
-`unverified-reloc` and never matches, even if the raw bytes happen to agree. A match reached
-through resolved relocations records `gate=reloc` in the ledger; a purely byte-identical one
-records `gate=raw` (see `docs/architecture.md` -> *Gate provenance*).
-
-An import has no ledger address, but the image does not call it by name either: it calls a
-12-byte **PLT stub** in `.text`, which jumps through the import's GOT slot. `gotmap` recovers
-import -> stub from the stub's own code, so `bl <import>` resolves to the address the original
-linked to (695 imports, one stub each). A call to an unresolved name is still refused.
+Anything else (a jump table, an unknown symbol, a symbol with no slot) is reported as
+``unverified-reloc`` and never matches, even when the raw bytes agree.
 
 Usage::
 
-    tools/ledger/bytegate.py <module> <addr> [options]
+    tools/ledger/bytegate.py SOURCE [ADDR] [options]
 
 Options:
-    --ledger FILE   committed ledger (default config/main/ledger.tsv)
-    --src-root DIR  source root (default <repo>/src)
+    --ledger FILE        ledger (default config/main/ledger.tsv)
+    --inventory FILE     Ghidra inventory for the extent (default baserom/work/inventory/inventory.tsv)
+    --body N             verified extent in bytes; overrides the inventory
     --build-config FILE  build layout incl. include dirs (default config/build.json)
-    --ref-bin FILE  a block .bin to compare against (skips the cache)
-    --ref-cache DIR cached reference .text (default baserom/work/bytegate/refcache)
-    --refresh-ref   rebuild the reference cache from the NSO before gating
-    --nso FILE      the game's NSO (default baserom/main.nso)
-    --body N        authoritative body length; requires an exact length match
-    --show          print the full byte diff on mismatch
-    --update        set verify=match in the ledger when the function matches
-    --no-color      disable ANSI colour (also honours NO_COLOR and non-TTY output)
-    --report FILE   write a machine-readable JSON result (closeness input; see gate_result);
-                    non-match reports also carry a decoded "disasm" block for prompt feedback
+    --ref-cache DIR      cached reference .text (default baserom/work/bytegate/refcache)
+    --refresh-ref        rebuild the reference cache from the NSO before gating
+    --nso FILE           the game's NSO (default baserom/main.nso)
+    --show               print the full word diff on mismatch
+    --no-color           disable ANSI colour (also honours NO_COLOR and non-TTY output)
+    --report FILE        write the JSON result (see gate_result); a mismatch report also
+                         carries a decoded "disasm" block
 
 Exit codes:
     0  match
-    1  byte mismatch (compiled cleanly, bytes differ)
+    1  mismatch (compiled cleanly, bytes differ, or the extent cannot be verified)
     2  usage/config error (no entry, no source, bad ELF, clang missing)
-    3  compilation failed (distinct from a mismatch, so callers cannot confuse the two)
+    3  compilation failed
 """
 
 from __future__ import annotations
@@ -97,23 +79,22 @@ import subprocess
 import sys
 from pathlib import Path
 
-from ledgerlib import read_entries, set_fields
+from ledgerlib import read_entries
 import disasm
 import gotmap
 import refcache
+import refimage
 
 REPO = Path(__file__).resolve().parents[2]
 DEFAULT_LEDGER = REPO / "config" / "main" / "ledger.tsv"
-DEFAULT_SRC_ROOT = REPO / "src"
+DEFAULT_INVENTORY = REPO / "baserom" / "work" / "inventory" / "inventory.tsv"
 DEFAULT_TOOLCHAIN = REPO / "config" / "toolchain.json"
 DEFAULT_BUILD_CONFIG = REPO / "config" / "build.json"
 DEFAULT_STUB_CACHE = gotmap.DEFAULT_CACHE
 
-# The comparison-rule version this gate implements, echoed into every ``--report`` so an
-# attempt record can say which rule judged it. Bump when what counts as a divergence
-# changes — in lockstep with ``nearmiss.METRIC`` (v3 resolved branch/call relocations,
-# v4 added literal-pool/GOT resolution): the bank's closeness numbers and the gate's
-# verdicts must version together.
+# The comparison-rule version, echoed into every ``--report`` so a stored result can say
+# which rule judged it. Bump when what counts as a divergence changes (v3 resolved
+# branch/call relocations, v4 added literal-pool/GOT resolution).
 GATE_VERSION = "bytegate/v4"
 
 
@@ -219,8 +200,8 @@ def name_at_bytes(blob: bytes, off: int) -> str:
 def extract_function(obj: Path, names: list[str]) -> tuple[bytes, str, list[dict]]:
     """Return (bytes, symbol name, relocations) for the object's one function.
 
-    ``names`` are candidate identities (the ledger name and group); they disambiguate the
-    rare multi-function object. ``relocations`` are the ones applied to the function's own
+    ``names`` are candidate identities (the ledger name); they pick the function out of a
+    multi-function object. ``relocations`` are the ones applied to the function's own
     section (see :func:`function_relocations`). Raises if zero or an unidentifiable plurality
     of functions is found.
     """
@@ -436,10 +417,40 @@ def pool_slots(entries: list[dict], payload: dict) -> dict[str, int]:
     return out
 
 
-# --- reference bytes ------------------------------------------------------------------
+# --- source address and extent --------------------------------------------------------
 
-def block_start(bin_path: Path) -> int:
-    return int(bin_path.stem.rsplit("_", 1)[-1], 16)
+def address_from_source(src: Path) -> str | None:
+    """The address in a ``func_<8hex>.cpp`` file name, or ``None``."""
+    stem = src.stem
+    if stem.startswith("func_") and len(stem) == 13:
+        tail = stem[5:].lower()
+        if all(c in "0123456789abcdef" for c in tail):
+            return tail
+    return None
+
+
+def inventory_span(inventory: Path, addr: str) -> int | None:
+    """The inventory's instruction span for the function at ``addr``, or ``None``."""
+    prefix = addr + "\t"
+    with Path(inventory).open() as f:
+        header = f.readline().rstrip("\n").split("\t")
+        kind, size = header.index("kind"), header.index("size")
+        for line in f:
+            if line.startswith(prefix):
+                row = line.rstrip("\n").split("\t")
+                return int(row[size]) if row[kind] == "function" else None
+    return None
+
+
+def verified_extent(text: bytes, addr: str, partition: int, inventory: Path) -> int:
+    """The function's instruction-plus-pool extent; raises ``ValueError`` with the reason."""
+    try:
+        span = inventory_span(inventory, addr)
+    except (OSError, ValueError) as e:
+        raise ValueError(f"cannot read the inventory {inventory}: {e}") from e
+    if span is None:
+        raise ValueError(f"no function at {addr} in {inventory}")
+    return refimage.function_extent(refimage.body_of(text, addr, span), partition)
 
 
 # --- diff -----------------------------------------------------------------------------
@@ -469,8 +480,8 @@ def diff_words(cand: bytes, ref: bytes, limit: int = DIFF_WORD_LIMIT) -> list[di
 
     Each entry is ``{"offset": <byte offset>, "got": <candidate hex>, "want": <reference hex>}``.
     A32 is fixed-width, so a divergence is normally one whole instruction: this turns the gate's
-    opaque byte count (``3 differing byte(s); first at +0x0``) into the exact instruction pair an
-    author — or a retry loop — can act on. Bounded to ``limit`` words so a wildly different body
+    opaque byte count (``3 differing byte(s); first at +0x0``) into the exact instruction pair a
+    contributor can act on. Bounded to ``limit`` words so a wildly different body
     cannot bloat the report; a candidate whose length differs still yields words up to the shorter
     span.
     """
@@ -516,14 +527,30 @@ def compare_body(cand: bytes, block: bytes, off: int, partition: int,
     return (cand == ref), ref, ("match" if cand == ref else "mismatch")
 
 
-def attach_disasm(result: dict, cand: bytes, ref: bytes) -> None:
-    """Best-effort A32 decode of both compared bodies, for aligned retry feedback (plan 3.1).
+def refuse_unverified(ok: bool, status: str, cand: bytes, ref: bytes,
+                      unresolved: list[tuple[int, str]]) -> tuple[bool, str]:
+    """Apply the fail-closed rule for relocation sites the gate could not verify.
 
-    Adds a ``disasm`` block to a non-match report: each diff site's instructions decoded
+    An unverified site makes the comparison untrustworthy: a match is refused, and so is a
+    mismatch whose every differing word is an unverified site (the code may be right; the
+    gate cannot tell). A mismatch elsewhere, or a length mismatch, keeps its own status.
+    """
+    if not unresolved or status == "body-length":
+        return ok, status
+    unverified = {site for site, _why in unresolved}
+    diverging = {w["offset"] for w in diff_words(cand, ref, limit=len(cand) // 4 + 1)}
+    if ok or diverging <= unverified:
+        return False, "unverified-reloc"
+    return ok, status
+
+
+def attach_disasm(result: dict, cand: bytes, ref: bytes) -> None:
+    """Best-effort A32 decode of both compared bodies, added to a mismatch report.
+
+    Adds a ``disasm`` block: each diff site's instructions decoded
     (``sites[off] = {"got", "want"}``) plus a per-side body structure summary (instruction
-    and branch counts, branch list, pool-load count). The gate's verdict never depends on
-    this — a missing objdump yields ``{"available": false}`` and callers keep the legacy
-    hex-only rendering.
+    and branch counts, branch list, pool-load count). The verdict never depends on it: a
+    missing decoder yields ``{"available": false}`` and the hex diff words remain.
     """
     try:
         result["disasm"] = disasm.compare(cand, ref,
@@ -532,30 +559,28 @@ def attach_disasm(result: dict, cand: bytes, ref: bytes) -> None:
         result["disasm"] = {"available": False, "reason": f"{type(e).__name__}: {e}"}
 
 
-def gate_result(module: str, addr: str, name: str, cand: bytes, ref: bytes, ok: bool,
+def gate_result(source: str, addr: str, name: str, cand: bytes, ref: bytes, ok: bool,
                 status: str, body: int | None, partition: int,
-                has_reloc: bool, gate: str = "raw",
-                relocs: dict | None = None) -> dict:
-    """The machine-readable result of one gate run (the near-miss bank's closeness input).
+                has_reloc: bool, relocs: dict | None = None) -> dict:
+    """The machine-readable result of one gate run.
 
     Pure, so it is unit-tested and stable: ``diff_count`` is the divergence count over the
-    compared span, and ``body`` is the authoritative extent when one was asserted. ``diff_words``
-    carries the differing instructions themselves (see :func:`diff_words`) so a caller can act on
-    a mismatch without re-deriving the comparison. ``gate`` is the provenance a match was
-    recorded with, ``gate_version`` the comparison-rule version that judged it (see
-    :data:`GATE_VERSION`), and ``relocs`` the counts/reasons behind it.
+    compared span, and ``body`` is the verified extent. ``diff_words`` carries the differing
+    instructions themselves (see :func:`diff_words`) so a caller can act on a mismatch without
+    re-deriving the comparison. ``gate_version`` is the comparison-rule version that judged it
+    (see :data:`GATE_VERSION`), and ``relocs`` the counts and reasons behind it.
     """
     span = min(len(cand), len(ref))
     diff_count = sum(1 for i in range(span) if cand[i] != ref[i])
     first_diff = next((i for i in range(span) if cand[i] != ref[i]), None)
     return {
-        "module": module, "addr": addr, "name": name,
+        "source": source, "addr": addr, "name": name,
         "ok": ok, "status": status,
         "body": body, "partition": partition,
         "cand_len": len(cand), "ref_len": len(ref),
         "diff_count": diff_count, "first_diff": first_diff,
         "diff_words": diff_words(cand, ref),
-        "has_reloc": has_reloc, "gate": gate,
+        "has_reloc": has_reloc,
         "gate_version": GATE_VERSION,
         "relocs": relocs or {"total": 0, "unresolved": []},
     }
@@ -565,8 +590,8 @@ def print_status(status: str, cand_len: int, partition: int,
                  body: int | None) -> None:
     """Explain a non-plain-mismatch status on its own line."""
     if status == "missing-body":
-        print(f"  {RED}reason: no authoritative instruction-plus-pool extent was supplied; "
-              f"refusing to compare a candidate-sized prefix{RESET}")
+        print(f"  {RED}reason: no verified instruction-plus-pool extent (see the warning "
+              f"above); refusing to compare a candidate-sized prefix{RESET}")
     elif status == "invalid-extent":
         print(f"  {RED}reason: extent {body} B is outside the {partition} B partition or "
               f"the reference block{RESET}")
@@ -574,7 +599,7 @@ def print_status(status: str, cand_len: int, partition: int,
         print(f"  {RED}reason: compiled function is empty (0 B); the ledger entry is "
               f"{partition} B{RESET}")
     elif status == "body-length":
-        print(f"  {RED}reason: compiled body {cand_len} B != asserted --body {body} B{RESET}")
+        print(f"  {RED}reason: compiled body {cand_len} B != verified extent {body} B{RESET}")
     elif status == "unverified-reloc":
         print(f"  {RED}reason: a relocation site could not be verified (see the list "
               f"above); refusing to claim a match{RESET}")
@@ -585,11 +610,14 @@ def print_status(status: str, cand_len: int, partition: int,
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("module")
-    ap.add_argument("addr")
+    ap.add_argument("source", type=Path, help="the .cpp file defining the function")
+    ap.add_argument("addr", nargs="?", default=None,
+                    help="the function's address (default: from a func_<addr>.cpp name)")
     ap.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
-    ap.add_argument("--src-root", type=Path, default=DEFAULT_SRC_ROOT)
-    ap.add_argument("--ref-bin", type=Path, default=None)
+    ap.add_argument("--inventory", type=Path, default=DEFAULT_INVENTORY,
+                    help="Ghidra inventory supplying the instruction span")
+    ap.add_argument("--body", type=int, default=None,
+                    help="verified extent in bytes; overrides the inventory")
     ap.add_argument("--ref-cache", type=Path, default=refcache.DEFAULT_CACHE_DIR,
                     help="cached reference .text (default under baserom/work; built "
                          "from the NSO on first use)")
@@ -601,10 +629,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--build-dir", type=Path, default=REPO / "baserom" / "work" / "bytegate")
     ap.add_argument("--stub-cache", type=Path, default=DEFAULT_STUB_CACHE,
                     help="cached GOT/PLT map (default under baserom/work; built on first use)")
-    ap.add_argument("--body", type=int, default=None,
-                    help="authoritative body length in bytes; requires an exact length match")
     ap.add_argument("--show", action="store_true")
-    ap.add_argument("--update", action="store_true")
     ap.add_argument("--no-color", action="store_true",
                     help="disable ANSI colour (also honours NO_COLOR and non-TTY output)")
     ap.add_argument("--report", type=Path, default=None,
@@ -613,25 +638,41 @@ def main(argv: list[str] | None = None) -> int:
 
     set_color(should_color(args.no_color, sys.stdout, os.environ))
 
-    addr = args.addr.lower().removeprefix("0x").zfill(8)
-    entries = read_entries(args.ledger)
-    entry = next((e for e in entries
-                  if e["module"] == args.module and e["addr"] == addr), None)
-    if entry is None:
-        print(f"error: no ledger entry ({args.module}, {addr})", file=sys.stderr)
+    src = args.source
+    if not src.is_file():
+        print(f"error: no source at {src}", file=sys.stderr)
         return 2
-    if entry["kind"] != "function":
-        print(f"error: ({args.module}, {addr}) is kind {entry['kind']!r}, not a function",
+    raw_addr = args.addr or address_from_source(src)
+    if raw_addr is None:
+        print(f"error: give the function's address; {src.name} is not func_<addr>.cpp",
               file=sys.stderr)
         return 2
+    addr = raw_addr.lower().removeprefix("0x").zfill(8)
 
-    size = int(entry["size"])
-    src = args.src_root / args.module / f"{entry['group']}.cpp"
-    if not src.exists():
-        print(f"error: no source at {src}\n"
-              f"  create it as the reconstruction of {entry['name']} ({entry['block']}, "
-              f"{size} B)", file=sys.stderr)
+    entries = read_entries(args.ledger)
+    entry = next((e for e in entries if e["addr"] == addr), None)
+    if entry is None:
+        print(f"error: no ledger entry at {addr}", file=sys.stderr)
         return 2
+    if entry["kind"] != "function":
+        print(f"error: {addr} is kind {entry['kind']!r}, not a function", file=sys.stderr)
+        return 2
+    size = int(entry["size"])
+
+    try:
+        ref_path = refcache.load_or_build(args.nso, args.ref_cache, refresh=args.refresh_ref)
+    except refcache.RefError as e:
+        print(f"error: could not read the reference .text from {args.nso}: {e}",
+              file=sys.stderr)
+        return 2
+    text = ref_path.read_bytes()
+
+    body = args.body
+    if body is None:
+        try:
+            body = verified_extent(text, addr, size, args.inventory)
+        except ValueError as e:
+            print(f"warning: no verified extent: {e}", file=sys.stderr)
 
     tc = json.loads(args.toolchain.read_text())
     clang = tc.get("clang", "clang")
@@ -642,7 +683,7 @@ def main(argv: list[str] | None = None) -> int:
               + include_dirs(args.build_config))
 
     args.build_dir.mkdir(parents=True, exist_ok=True)
-    obj = args.build_dir / f"{entry['name']}.o"
+    obj = args.build_dir / f"{src.stem}.{addr}.o"
     cmd = [clang, *cflags, "-c", str(src), "-o", str(obj)]
     print(f"compile: {' '.join(cmd)}")
     try:
@@ -656,7 +697,7 @@ def main(argv: list[str] | None = None) -> int:
         return 3
 
     try:
-        cand, sym, relocs = extract_function(obj, [entry["name"], entry["group"]])
+        cand, sym, relocs = extract_function(obj, [entry["name"]])
     except ElfError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
@@ -694,37 +735,14 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  {DIM}relocations: {resolved}/{len(relocs)} resolved "
                   f"(branch/call{via}){RESET}")
 
-    if args.ref_bin is not None:
-        ref_bin = args.ref_bin
-    elif entry["block"] != refcache.TEXT_BLOCK:
-        print(f"error: {entry['name']} is in {entry['block']}, not {refcache.TEXT_BLOCK}",
-              file=sys.stderr)
-        return 2
-    else:
-        try:
-            ref_bin = refcache.load_or_build(args.nso, args.ref_cache, refresh=args.refresh_ref)
-        except refcache.RefError as e:
-            print(f"error: could not read the reference .text from {args.nso}: {e}",
-                  file=sys.stderr)
-            return 2
-        print(f"reference: {ref_bin} (cached direct extraction)")
+    off = int(addr, 16) - refimage.BASE_ADDR
+    ok, ref, status = compare_body(patched, text, off, size, body)
 
-    block = ref_bin.read_bytes()
-    off = int(addr, 16) - block_start(ref_bin)
-    ok, ref, status = compare_body(patched, block, off, size, args.body)
-
-    # Provenance: ``reloc`` only when every relocation in the body was resolved. A single
-    # unverified site makes the verdict untrustworthy, so a raw-looking match is refused.
-    gate = "reloc" if relocs and not unresolved else "raw"
-    if unresolved and status != "body-length":
-        unverified = {site for site, _why in unresolved}
-        diverging = {w["offset"] for w in diff_words(patched, ref)}
-        if ok or diverging <= unverified:
-            ok, status = False, "unverified-reloc"
+    ok, status = refuse_unverified(ok, status, patched, ref, unresolved)
 
     if args.report is not None:
-        result = gate_result(args.module, addr, entry["name"], patched, ref, ok, status,
-                             args.body, size, bool(relocs), gate,
+        result = gate_result(str(src), addr, entry["name"], patched, ref, ok, status,
+                             body, size, bool(relocs),
                              {"total": len(relocs), "via_stub": via_stub,
                               "via_pool": via_pool,
                               "unresolved": [why for _off, why in unresolved]})
@@ -733,23 +751,13 @@ def main(argv: list[str] | None = None) -> int:
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
 
-    where = f"{entry['addr']} in {entry['block']}"
     print()
     if ok:
-        print(f"{GREEN}{BOLD}>>> MATCH{RESET}  {entry['name']}  "
-              f"({len(cand)} B at {where})")
+        print(f"{GREEN}{BOLD}>>> MATCH{RESET}  {entry['name']}  ({len(cand)} B at {addr})")
     else:
-        print(f"{RED}{BOLD}>>> MISMATCH{RESET}  {entry['name']}  ({where})")
-        print_status(status, len(cand), size, args.body)
+        print(f"{RED}{BOLD}>>> MISMATCH{RESET}  {entry['name']}  (at {addr})")
+        print_status(status, len(cand), size, body)
         print_diff(patched, ref, args.show)
-
-    if ok and args.update:
-        changed = set_fields(args.ledger, (args.module, addr),
-                             {"verify": "match", "gate": gate})
-        print(f"ledger: {entry['name']} verify=match gate={gate}"
-              f"{' (unchanged)' if not changed else ''}")
-    elif args.update and not ok:
-        print("ledger: not updated (no match)")
 
     return 0 if ok else 1
 

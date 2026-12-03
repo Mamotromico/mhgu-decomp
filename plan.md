@@ -44,22 +44,23 @@ delete with a reason, fix what depends on it, update its tests and
        loop's context bundles; the second read idioms before the project was analysed.
        The decompiling tool can disassemble with capstone from `refimage.py` bytes and
        ledger names, without starting Ghidra for each function.
-6. [ ] The gate (partly done). Kept: `bytegate.py`, `gotmap.py`, `refcache.py` (now the one source of
-       the reference `.text`; `refimage.load_text` reads through it) and `disasm.py` (the
+6. [x] The gate. Kept: `bytegate.py`, `gotmap.py`, `refcache.py` (the one source of the
+       reference `.text`; `refimage.load_text` reads through it) and `disasm.py` (the
        decoded diff in mismatch reports). Deleted: `dump_blocks.sh` and
        `DumpMemoryBlocks.java`, the Ghidra fallback and `refcache --check`: the gate only
-       reads `.text`, which equals the NSO slice.
-       Still open: the `bytegate.py` interface, after `ledgerlib.py` (item 10). Take the
-       source file (`wip/<module>/func_<addr>.cpp` or `src/`) instead of
-       `src/<module>/<group>.cpp`; drop `--update` and the `verify`/`gate` columns
-       (verdicts are recomputed, never stored); take the extent from
-       `refimage.function_extent` and the inventory instead of requiring `--body`.
-       `linkcheck.py` uses its ELF and relocation helpers.
+       reads `.text`, which equals the NSO slice. `bytegate.py SOURCE [ADDR]` now takes
+       any source file (the address comes from a `func_<addr>.cpp` name), reads only
+       `addr kind name size` from the ledger (so it works on both schemas), derives the
+       extent from the inventory span through `refimage.function_extent` (`--body`
+       overrides), and no longer writes the ledger (`--update` and the `gate` provenance
+       removed). `linkcheck.py` still uses its ELF and relocation helpers unchanged.
 7. [ ] `revalidate.py` and `config/main/revalidate-known-residuals.tsv` (next). Kept for
        now: re-gating matched functions also catches header changes that alter their
        bytes. It imports the deleted `bundle` (`parse_inventory`, `resolve_body`,
        `BundleError`), so `tests/ledger/test_revalidate.py` is the one failing test
-       (24/25 pass). Its residuals file refers to the old corpus, which is gone.
+       (24/25 pass). It only used them to compute `--body`, which the gate now derives
+       itself; it also still calls the gate's old `module addr` interface. Its residuals
+       file refers to the old corpus, which is gone.
 8. [x] `importstub.py`: deleted. Import stubs are linker output and not ledger entries
        in the new schema; `gotmap.py` gives the import → stub map. `gen_ledger.py` and
        `ledgerlib.py` still mention the `import-stub` kind until their rewrite.
